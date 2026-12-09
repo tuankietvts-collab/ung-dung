@@ -1,5 +1,5 @@
 import { Exam, ExamMatrixData } from '../types/exam';
-import { detectGradeFromFileName, getDefaultTopicForGrade } from './fileUploadService';
+import { detectGradeFromFileName, detectTopicFromContent, getDefaultTopicForGrade } from './fileUploadService';
 import { safeParseGeminiResponse } from './safeJsonParser';
 import { buildStandardGdptExam } from './standardExamFallback';
 
@@ -30,6 +30,7 @@ export interface RecreateExamRequest {
   originalExam?: Exam;
   examFileBase64?: string;
   examFileName?: string;
+  examFileMimeType?: string;
   grade?: string;
   topic?: string;
   textbook?: string;
@@ -130,10 +131,11 @@ export async function generateExamByPrompt(params: PromptExamRequest): Promise<E
  * Tuyệt đối không bị gián đoạn hay báo lỗi NOT_FOUND khi chạy trên môi trường Vercel hoặc mạng yếu.
  */
 export async function generateExamByMatrix(params: MatrixExamRequest): Promise<Exam> {
-  // 1. Auto-detect grade from matrix or filename
+  const combinedRawText = params.extractedText || params.matrix?.rawMatrixText || '';
+  // 1. Auto-detect grade from matrix, filename, or extracted text
   const detectedGrade = detectGradeFromFileName(
     params.matrixFileName || '',
-    params.matrix?.topic || params.topic || ''
+    `${params.matrix?.topic || params.topic || ''} ${combinedRawText}`
   );
   const effectiveGrade: '10' | '11' | '12' = (
     params.matrix?.grade === '10' || params.matrix?.grade === '11' || params.matrix?.grade === '12'
@@ -142,9 +144,16 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
       ? detectedGrade
       : params.grade || detectedGrade || '11'
   ) as '10' | '11' | '12';
-  const defaultTopic = getDefaultTopicForGrade(effectiveGrade);
+  const smartTopic = detectTopicFromContent(params.matrixFileName || '', combinedRawText, effectiveGrade);
 
   let effectiveTopic = params.topic || params.matrix?.topic;
+  if (
+    !effectiveTopic ||
+    effectiveTopic.startsWith('Ma trận đề thi') ||
+    effectiveTopic.startsWith('Ma trận bóc tách')
+  ) {
+    effectiveTopic = smartTopic;
+  }
 
   // Strict check: only wipe genuinely leaked Grade 12-only topics when grade is 10/11
   if (effectiveGrade === '11' || effectiveGrade === '10') {
@@ -157,7 +166,7 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
       effectiveTopic.includes('Oxyz');
 
     if (isGrade12Leaked) {
-      effectiveTopic = defaultTopic;
+      effectiveTopic = getDefaultTopicForGrade(effectiveGrade);
     }
   }
 
@@ -257,16 +266,23 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
     partsStructure: effectivePartsStructure,
     matrix: params.matrix,
     matrixFileName: params.matrixFileName,
+    extractedText: combinedRawText,
   });
 }
 
 /**
  * CƠ CHẾ 3: TÁI TẠO ĐỀ (AI TÁI TẠO ĐỀ TƯƠNG TỰ)
- * Giữ nguyên khung cấu trúc kiến thức và độ khó của đề gốc, nhưng hoán đổi số liệu,
- * đổi ngữ cảnh và xáo trộn vị trí đáp án đúng để tạo ra một đề mới hoàn toàn tương đương.
+ * Giữ nguyên khung cấu trúc kiến thức và độ khó của đề gốc hoặc bám sát đề cương tải lên.
  */
 export async function recreateExamWithVariations(params: RecreateExamRequest): Promise<Exam> {
-  const effectiveGrade = params.grade || params.originalExam?.grade || '11';
+  const detectedG = detectGradeFromFileName(params.examFileName || '', params.extractedText || params.topic || '');
+  const effectiveGrade = (params.grade || params.originalExam?.grade || detectedG || '11') as '10' | '11' | '12';
+  const smartTopic =
+    params.topic && !params.topic.startsWith('Tái tạo từ file')
+      ? params.topic
+      : params.originalExam
+      ? `Tái tạo tương đương từ ${params.originalExam.title}`
+      : detectTopicFromContent(params.examFileName || '', params.extractedText || '', effectiveGrade);
 
   try {
     const response = await fetch('/api/generate-exam', {
@@ -277,10 +293,12 @@ export async function recreateExamWithVariations(params: RecreateExamRequest): P
         originalExam: params.originalExam,
         examFileBase64: params.examFileBase64,
         examFileName: params.examFileName,
+        examFileMimeType: params.examFileMimeType,
         grade: effectiveGrade,
-        topic: params.topic || (params.originalExam ? `Tái tạo tương đương từ ${params.originalExam.title}` : 'Tái tạo đề tương tự'),
+        topic: smartTopic,
         textbook: params.textbook || params.originalExam?.textbook || 'Kết Nối Tri Thức Với Cuộc Sống',
         part3Type: params.part3Type || params.originalExam?.part3Type || 'short_answer',
+        partsStructure: params.partsStructure || '3_parts',
         extractedText: params.extractedText,
       }),
     });
@@ -348,9 +366,11 @@ export async function recreateExamWithVariations(params: RecreateExamRequest): P
   // Resilient fallback with dynamic topic
   return buildStandardGdptExam({
     grade: effectiveGrade,
-    topic: params.topic || (params.originalExam ? `Tái tạo tương đương từ ${params.originalExam.title}` : 'Tái tạo đề tương tự'),
+    topic: smartTopic,
     textbook: params.textbook || params.originalExam?.textbook,
     part3Type: params.part3Type || params.originalExam?.part3Type || 'short_answer',
+    partsStructure: params.partsStructure,
     matrixFileName: params.examFileName,
+    extractedText: params.extractedText,
   });
 }

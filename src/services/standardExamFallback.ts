@@ -9,21 +9,61 @@ export interface StandardExamBuildOptions {
   matrix?: ExamMatrixData;
   matrixFileName?: string;
   promptCustom?: string;
+  extractedText?: string;
+}
+
+function isOxyzFocusedContext(options: StandardExamBuildOptions): boolean {
+  const combined = [
+    options.topic || '',
+    options.promptCustom || '',
+    options.matrixFileName || '',
+    options.extractedText || '',
+    options.matrix?.topic || '',
+    options.matrix?.detailedTopics || '',
+    options.matrix?.rawMatrixText || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  const mentionsOxyz =
+    combined.includes('oxyz') ||
+    combined.includes('tọa độ trong không gian') ||
+    combined.includes('toa do trong khong gian') ||
+    combined.includes('tọa độ không gian') ||
+    combined.includes('hình học oxyz') ||
+    combined.includes('hinh hoc oxyz');
+
+  if (!mentionsOxyz) return false;
+
+  const mentionsOtherChapters =
+    combined.includes('khảo sát hàm số') ||
+    combined.includes('khao sat ham so') ||
+    combined.includes('nguyên hàm') ||
+    combined.includes('nguyen ham') ||
+    combined.includes('tích phân') ||
+    combined.includes('tich phan') ||
+    combined.includes('xác suất có điều kiện');
+
+  return !mentionsOtherChapters;
 }
 
 /**
  * Builds a 100% compliant GDPT 2018 Vietnamese High School Math Exam (Toán 10, 11, 12).
- * Formatted flexibly according to 1, 2, 3, or 4 parts as requested by teacher or matrix:
- * - 1 phần: Trắc nghiệm 4 lựa chọn (100% trắc nghiệm)
- * - 2 phần: Trắc nghiệm + Tự luận/Trả lời ngắn
- * - 3 phần: Chuẩn Bộ GD&ĐT (TN 4 lựa chọn + TN Đúng/Sai + Trả lời ngắn / Tự luận)
- * - 4 phần: Đầy đủ (TN 4 lựa chọn + TN Đúng/Sai + Trả lời ngắn + Tự luận)
- * Toàn bộ câu hỏi Trả lời ngắn chỉ yêu cầu điền duy nhất 1 đáp số con số theo chuẩn khảo thí.
+ * Formatted flexibly according to 1, 2, 3, or 4 parts as requested by teacher or matrix.
+ * Respects single-topic outlines (such as Hình học Oxyz).
  */
 export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
-  const gradeStr = String(options.grade || '11').trim();
-  const effectiveGrade: '10' | '11' | '12' = gradeStr === '10' ? '10' : gradeStr === '12' ? '12' : '11';
-  const part3Type = options.part3Type || 'short_answer';
+  const isOxyz = isOxyzFocusedContext(options);
+  const gradeStr = String(options.grade || (isOxyz ? '12' : '11')).trim();
+  const effectiveGrade: '10' | '11' | '12' =
+    isOxyz && gradeStr !== '10' && gradeStr !== '11'
+      ? '12'
+      : gradeStr === '10'
+      ? '10'
+      : gradeStr === '12'
+      ? '12'
+      : '11';
+  const part3Type = options.part3Type || options.matrix?.part3Type || 'short_answer';
   const partsStructure = options.partsStructure || (options.matrix?.partsStructure as any) || '3_parts';
   const textbook = options.textbook || 'Kết Nối Tri Thức Với Cuộc Sống';
   const fileName = options.matrixFileName || '';
@@ -39,6 +79,8 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
     baseExam = buildGrade11Exam(isMidterm1, isFinal1, isMidterm2, part3Type, textbook, randomSuffix, fileName, userTopic);
   } else if (effectiveGrade === '10') {
     baseExam = buildGrade10Exam(part3Type, textbook, randomSuffix, fileName, userTopic);
+  } else if (isOxyz) {
+    baseExam = buildGrade12OxyzExam(part3Type, textbook, randomSuffix, fileName, userTopic);
   } else {
     baseExam = buildGrade12Exam(part3Type, textbook, randomSuffix, fileName, userTopic);
   }
@@ -932,6 +974,342 @@ function buildGrade12Exam(
   };
 }
 
+function buildGrade12OxyzExam(
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  fileName: string,
+  topic: string = ''
+): Exam {
+  const examCode = `OXYZ12-${suffix}`;
+  const cleanTopic = topic && !topic.includes('Khảo sát') ? topic : 'Phương Pháp Tọa Độ Trong Không Gian Oxyz';
+  const examTitle = fileName
+    ? `ĐỀ KIỂM TRA HÌNH HỌC KHÔNG GIAN OXYZ LỚP 12 - (${cleanTopic.toUpperCase()})`
+    : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${cleanTopic.toUpperCase()}`;
+
+  const multipleChoice: MultipleChoiceQuestion[] = [
+    {
+      id: 'mc_1',
+      question: 'Trong không gian $Oxyz$, cho hai điểm $A(1; -2; 3)$ và $B(3; 0; -1)$. Tọa độ của vectơ $\\overrightarrow{AB}$ là:',
+      options: ['A. $(4; -2; 2)$', 'B. $(2; 2; -4)$', 'C. $(-2; -2; 4)$', 'D. $(2; -2; 2)$'],
+      correctAnswer: 'B',
+      points: 0.25,
+      explanation: '$\\overrightarrow{AB} = (3 - 1; 0 - (-2); -1 - 3) = (2; 2; -4)$.',
+    },
+    {
+      id: 'mc_2',
+      question: 'Trong không gian $Oxyz$, tọa độ trung điểm $I$ của đoạn thẳng $AB$ với $A(2; -4; 6)$ và $B(-4; 2; 0)$ là:',
+      options: ['A. $I(-1; -1; 3)$', 'B. $I(-2; -2; 6)$', 'C. $I(3; -3; 3)$', 'D. $I(-1; 1; 3)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$x_I = \\frac{2-4}{2} = -1$, $y_I = \\frac{-4+2}{2} = -1$, $z_I = \\frac{6+0}{2} = 3$.',
+    },
+    {
+      id: 'mc_3',
+      question: 'Trong không gian $Oxyz$, cho tam giác $ABC$ có $A(1; 2; 3), B(2; -1; 4), C(3; 5; -1)$. Tọa độ trọng tâm $G$ của tam giác $ABC$ là:',
+      options: ['A. $G(6; 6; 6)$', 'B. $G(2; 2; 3)$', 'C. $G(2; 2; 2)$', 'D. $G(3; 2; 2)$'],
+      correctAnswer: 'C',
+      points: 0.25,
+      explanation: '$G\\left(\\frac{1+2+3}{3}; \\frac{2-1+5}{3}; \\frac{3+4-1}{3}\\right) = G(2; 2; 2)$.',
+    },
+    {
+      id: 'mc_4',
+      question: 'Trong không gian $Oxyz$, độ dài của vectơ $\\vec{a} = (1; -2; 2)$ bằng:',
+      options: ['A. $9$', 'B. $3$', 'C. $\\sqrt{5}$', 'D. $1$'],
+      correctAnswer: 'B',
+      points: 0.25,
+      explanation: '$|\\vec{a}| = \\sqrt{1^2 + (-2)^2 + 2^2} = \\sqrt{9} = 3$.',
+    },
+    {
+      id: 'mc_5',
+      question: 'Trong không gian $Oxyz$, hình chiếu vuông góc của điểm $M(3; -2; 5)$ lên mặt phẳng tọa độ $(Oxy)$ có tọa độ là:',
+      options: ['A. $(0; -2; 5)$', 'B. $(3; 0; 5)$', 'C. $(0; 0; 5)$', 'D. $(3; -2; 0)$'],
+      correctAnswer: 'D',
+      points: 0.25,
+      explanation: 'Hình chiếu lên mặt phẳng $(Oxy)$ giữ nguyên hoành độ, tung độ và cho cao độ $z = 0$: $(3; -2; 0)$.',
+    },
+    {
+      id: 'mc_6',
+      question: 'Trong không gian $Oxyz$, điểm đối xứng với điểm $M(1; -3; 2)$ qua trục $Oz$ là:',
+      options: ['A. $M\'(-1; 3; 2)$', 'B. $M\'(1; -3; -2)$', 'C. $M\'(-1; -3; 2)$', 'D. $M\'(-1; 3; -2)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Đối xứng qua trục $Oz$ giữ nguyên $z$, đổi dấu $x$ và $y$: $M\'(-1; 3; 2)$.',
+    },
+    {
+      id: 'mc_7',
+      question: 'Trong không gian $Oxyz$, cho hai vectơ $\\vec{u} = (2; -1; 3)$ và $\\vec{v} = (1; 4; -2)$. Tích vô hướng $\\vec{u} \\cdot \\vec{v}$ bằng:',
+      options: ['A. $4$', 'B. $0$', 'C. $-8$', 'D. $-4$'],
+      correctAnswer: 'C',
+      points: 0.25,
+      explanation: '$\\vec{u} \\cdot \\vec{v} = 2 \\cdot 1 + (-1) \\cdot 4 + 3 \\cdot (-2) = 2 - 4 - 6 = -8$.',
+    },
+    {
+      id: 'mc_8',
+      question: 'Trong không gian $Oxyz$, cho $\\vec{u} = (1; 0; 2)$ và $\\vec{v} = (0; 1; -1)$. Tích có hướng $[\\vec{u}, \\vec{v}]$ là:',
+      options: ['A. $(2; -1; 1)$', 'B. $(-2; 1; 1)$', 'C. $(-2; -1; 1)$', 'D. $(2; 1; -1)$'],
+      correctAnswer: 'B',
+      points: 0.25,
+      explanation: '$[\\vec{u}, \\vec{v}] = (0\\cdot(-1) - 2\\cdot 1; 2\\cdot 0 - 1\\cdot(-1); 1\\cdot 1 - 0\\cdot 0) = (-2; 1; 1)$.',
+    },
+    {
+      id: 'mc_9',
+      question: 'Trong không gian $Oxyz$, cho mặt phẳng $(P): 3x - 2y + z - 7 = 0$. Một vectơ pháp tuyến của mặt phẳng $(P)$ là:',
+      options: ['A. $\\vec{n} = (3; -2; 1)$', 'B. $\\vec{n} = (3; 2; 1)$', 'C. $\\vec{n} = (-2; 1; -7)$', 'D. $\\vec{n} = (3; -2; -7)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Các hệ số của $x, y, z$ trong phương trình mặt phẳng cho vectơ pháp tuyến $\\vec{n} = (3; -2; 1)$.',
+    },
+    {
+      id: 'mc_10',
+      question: 'Trong không gian $Oxyz$, mặt phẳng đi qua $M(1; 2; -1)$ và nhận $\\vec{n} = (2; -1; 3)$ làm vectơ pháp tuyến có phương trình là:',
+      options: [
+        'A. $2x - y + 3z - 3 = 0$',
+        'B. $x + 2y - z + 3 = 0$',
+        'C. $2x - y + 3z + 1 = 0$',
+        'D. $2x - y + 3z + 3 = 0$',
+      ],
+      correctAnswer: 'D',
+      points: 0.25,
+      explanation: '$2(x - 1) - 1(y - 2) + 3(z + 1) = 0 \\iff 2x - y + 3z + 3 = 0$.',
+    },
+    {
+      id: 'mc_11',
+      question: 'Trong không gian $Oxyz$, mặt phẳng đi qua ba điểm $A(2; 0; 0), B(0; -3; 0), C(0; 0; 4)$ có phương trình là:',
+      options: [
+        'A. $\\frac{x}{2} + \\frac{y}{3} + \\frac{z}{4} = 1$',
+        'B. $\\frac{x}{2} - \\frac{y}{3} + \\frac{z}{4} = 0$',
+        'C. $\\frac{x}{2} - \\frac{y}{3} + \\frac{z}{4} = 1$',
+        'D. $2x - 3y + 4z = 1$',
+      ],
+      correctAnswer: 'C',
+      points: 0.25,
+      explanation: 'Phương trình mặt phẳng theo đoạn chắn là $\\frac{x}{2} + \\frac{y}{-3} + \\frac{z}{4} = 1$.',
+    },
+    {
+      id: 'mc_12',
+      question: 'Trong không gian $Oxyz$, khoảng cách từ điểm $M(1; 2; -1)$ đến mặt phẳng $(P): 2x - y + 2z + 5 = 0$ bằng:',
+      options: ['A. $3$', 'B. $1$', 'C. $\\frac{5}{3}$', 'D. $2$'],
+      correctAnswer: 'B',
+      points: 0.25,
+      explanation: '$d(M, (P)) = \\frac{|2(1) - 2 + 2(-1) + 5|}{\\sqrt{2^2 + (-1)^2 + 2^2}} = \\frac{3}{3} = 1$.',
+    },
+    {
+      id: 'mc_13',
+      question: 'Trong không gian $Oxyz$, khoảng cách giữa hai mặt phẳng song song $(P): x + 2y - 2z + 1 = 0$ và $(Q): x + 2y - 2z - 5 = 0$ bằng:',
+      options: ['A. $2$', 'B. $6$', 'C. $3$', 'D. $4$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$d((P), (Q)) = \\frac{|1 - (-5)|}{\\sqrt{1^2 + 2^2 + (-2)^2}} = \\frac{6}{3} = 2$.',
+    },
+    {
+      id: 'mc_14',
+      question: 'Trong không gian $Oxyz$, một vectơ chỉ phương của đường thẳng $d: \\frac{x - 1}{2} = \\frac{y + 3}{-1} = \\frac{z}{4}$ là:',
+      options: ['A. $\\vec{u} = (1; -3; 0)$', 'B. $\\vec{u} = (2; 1; 4)$', 'C. $\\vec{u} = (2; -1; 4)$', 'D. $\\vec{u} = (-1; 3; 0)$'],
+      correctAnswer: 'C',
+      points: 0.25,
+      explanation: 'Vectơ chỉ phương nằm ở mẫu số của phương trình chính tắc: $\\vec{u} = (2; -1; 4)$.',
+    },
+    {
+      id: 'mc_15',
+      question: 'Trong không gian $Oxyz$, đường thẳng đi qua $A(1; 0; -2)$ và có vectơ chỉ phương $\\vec{u} = (3; -2; 1)$ có phương trình tham số là:',
+      options: [
+        'A. $\\begin{cases} x = 3 + t \\\\ y = -2 \\\\ z = 1 - 2t \\end{cases}$',
+        'B. $\\begin{cases} x = 1 + 3t \\\\ y = 2t \\\\ z = -2 + t \\end{cases}$',
+        'C. $\\begin{cases} x = -1 + 3t \\\\ y = -2t \\\\ z = 2 + t \\end{cases}$',
+        'D. $\\begin{cases} x = 1 + 3t \\\\ y = -2t \\\\ z = -2 + t \\end{cases}$',
+      ],
+      correctAnswer: 'D',
+      points: 0.25,
+      explanation: 'Áp dụng dạng $x = x_0 + at, y = y_0 + bt, z = z_0 + ct$ ta được $x = 1 + 3t, y = -2t, z = -2 + t$.',
+    },
+    {
+      id: 'mc_16',
+      question: 'Trong không gian $Oxyz$, tọa độ giao điểm $M$ của đường thẳng $d: \\begin{cases} x = 1 + t \\\\ y = 2 - t \\\\ z = 1 + 2t \\end{cases}$ và mặt phẳng $(P): x + y + z - 6 = 0$ là:',
+      options: ['A. $M(1; 2; 1)$', 'B. $M(2; 1; 3)$', 'C. $M(0; 3; -1)$', 'D. $M(3; 0; 5)$'],
+      correctAnswer: 'B',
+      points: 0.25,
+      explanation: 'Thay vào $(P)$: $(1+t) + (2-t) + (1+2t) - 6 = 0 \\iff 2t - 2 = 0 \\iff t = 1 \\implies M(2; 1; 3)$.',
+    },
+    {
+      id: 'mc_17',
+      question: 'Trong không gian $Oxyz$, mặt cầu $(S): (x + 2)^2 + (y - 1)^2 + (z - 3)^2 = 25$ có tâm $I$ và bán kính $R$ là:',
+      options: ['A. $I(-2; 1; 3), R = 5$', 'B. $I(2; -1; -3), R = 5$', 'C. $I(-2; 1; 3), R = 25$', 'D. $I(2; -1; -3), R = 25$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Tâm $I(-2; 1; 3)$ và bán kính $R = \\sqrt{25} = 5$.',
+    },
+    {
+      id: 'mc_18',
+      question: 'Trong không gian $Oxyz$, mặt cầu có phương trình $x^2 + y^2 + z^2 - 2x + 4y - 6z + 5 = 0$ có bán kính bằng:',
+      options: ['A. $9$', 'B. $\\sqrt{5}$', 'C. $3$', 'D. $5$'],
+      correctAnswer: 'C',
+      points: 0.25,
+      explanation: 'Tâm $I(1; -2; 3)$, $R = \\sqrt{1^2 + (-2)^2 + 3^2 - 5} = \\sqrt{1 + 4 + 9 - 5} = 3$.',
+    },
+    {
+      id: 'mc_19',
+      question: 'Trong không gian $Oxyz$, côsin của góc giữa hai mặt phẳng $(P): x + 2y + 2z - 1 = 0$ và $(Q): 2x - y + 2z + 3 = 0$ bằng:',
+      options: ['A. $\\frac{2}{9}$', 'B. $\\frac{5}{9}$', 'C. $\\frac{1}{3}$', 'D. $\\frac{4}{9}$'],
+      correctAnswer: 'D',
+      points: 0.25,
+      explanation: '$\\cos\\alpha = \\frac{|1\\cdot 2 + 2\\cdot(-1) + 2\\cdot 2|}{\\sqrt{1+4+4}\\cdot\\sqrt{4+1+4}} = \\frac{4}{3\\cdot 3} = \\frac{4}{9}$.',
+    },
+    {
+      id: 'mc_20',
+      question: 'Trong không gian $Oxyz$, mặt cầu tâm $I(1; -1; 2)$ và tiếp xúc với mặt phẳng $(P): x + 2y - 2z + 3 = 0$ có bán kính bằng:',
+      options: ['A. $\\frac{4}{3}$', 'B. $\\frac{2}{3}$', 'C. $2$', 'D. $\\frac{1}{3}$'],
+      correctAnswer: 'B',
+      points: 0.25,
+      explanation: 'Vì mặt cầu tiếp xúc $(P)$ nên $R = d(I, (P)) = \\frac{|1 + 2(-1) - 2(2) + 3|}{\\sqrt{1 + 4 + 4}} = \\frac{|-2|}{3} = \\frac{2}{3}$.',
+    },
+  ];
+
+  const trueFalseQuestions: TrueFalseQuestion[] = [
+    {
+      id: 'tf_1',
+      prompt: 'Trong không gian $Oxyz$, cho bốn điểm $A(1; 0; 0), B(0; 2; 0), C(0; 0; 3)$ và $D(1; 2; 3)$. Xét tính đúng/sai của các mệnh đề sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Mặt phẳng $(ABC)$ có phương trình theo đoạn chắn là $\\frac{x}{1} + \\frac{y}{2} + \\frac{z}{3} = 1$.', isCorrect: true },
+        { key: 'b', statement: 'Một vectơ pháp tuyến của mặt phẳng $(ABC)$ là $\\vec{n} = (6; 3; 2)$.', isCorrect: true },
+        { key: 'c', statement: 'Điểm $D(1; 2; 3)$ thuộc mặt phẳng $(ABC)$.', isCorrect: false },
+        { key: 'd', statement: 'Bốn điểm $A, B, C, D$ tạo thành một tứ diện.', isCorrect: true },
+      ],
+    },
+    {
+      id: 'tf_2',
+      prompt: 'Trong không gian $Oxyz$, cho đường thẳng $d: \\frac{x - 1}{2} = \\frac{y + 1}{-1} = \\frac{z - 2}{2}$ và mặt phẳng $(P): 2x + 2y - z + 3 = 0$. Xét các khẳng định sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Đường thẳng $d$ có vectơ chỉ phương $\\vec{u} = (2; -1; 2)$ và mặt phẳng $(P)$ có vectơ pháp tuyến $\\vec{n} = (2; 2; -1)$.', isCorrect: true },
+        { key: 'b', statement: 'Ta có $\\vec{u} \\cdot \\vec{n} = 0$.', isCorrect: true },
+        { key: 'c', statement: 'Điểm $M(1; -1; 2)$ thuộc cả đường thẳng $d$ và mặt phẳng $(P)$.', isCorrect: false },
+        { key: 'd', statement: 'Đường thẳng $d$ song song với mặt phẳng $(P)$ và khoảng cách từ $d$ đến $(P)$ bằng $\\frac{1}{3}$.', isCorrect: true },
+      ],
+    },
+    {
+      id: 'tf_3',
+      prompt: 'Trong không gian $Oxyz$, cho mặt cầu $(S): x^2 + y^2 + z^2 - 4x + 2y - 6z + 5 = 0$. Xét các mệnh đề sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Tâm của mặt cầu $(S)$ có tọa độ là $I(2; -1; 3)$.', isCorrect: true },
+        { key: 'b', statement: 'Bán kính của mặt cầu $(S)$ bằng $R = 3$.', isCorrect: true },
+        { key: 'c', statement: 'Điểm $M(2; -1; 0)$ nằm trên mặt cầu $(S)$.', isCorrect: true },
+        { key: 'd', statement: 'Mặt phẳng $(Oxy)$ cắt mặt cầu $(S)$ theo giao tuyến là đường tròn có bán kính $r = 3$.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_4',
+      prompt: 'Trong không gian $Oxyz$, cho ba điểm $A(1; 2; -1), B(3; 0; 1)$ và $C(2; -1; 2)$. Xét tính đúng/sai:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Trung điểm của đoạn thẳng $AB$ là $M(2; 1; 0)$.', isCorrect: true },
+        { key: 'b', statement: 'Tích vô hướng $\\overrightarrow{AB} \\cdot \\overrightarrow{AC} = 14$.', isCorrect: true },
+        { key: 'c', statement: 'Độ dài đoạn thẳng $AB$ bằng $2\\sqrt{3}$.', isCorrect: true },
+        { key: 'd', statement: 'Ba điểm $A, B, C$ thẳng hàng.', isCorrect: false },
+      ],
+    },
+  ];
+
+  const oxyzEssayQuestions: EssayQuestion[] = [
+    {
+      id: 'essay_oxyz_1',
+      type: 'essay',
+      question: 'Trong không gian với hệ tọa độ $Oxyz$, cho điểm $A(1; 2; -1)$ và mặt phẳng $(P): x + y - 2z + 3 = 0$. Tìm tọa độ hình chiếu vuông góc $H$ của điểm $A$ lên mặt phẳng $(P)$ và viết phương trình mặt cầu có tâm $A$ tiếp xúc với mặt phẳng $(P)$.',
+      maxPoints: 1.5,
+      shortAnswerKey: '6',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Đường thẳng qua $A$ vuông góc với $(P)$ có PT: $x = 1 + t, y = 2 + t, z = -1 - 2t$. Thay vào $(P)$ tìm $t = -1 \\implies H(0; 1; 1)$.', points: 0.5 },
+        { step: 'Bước 2 (0.5 điểm)', description: 'Khoảng cách $R = AH = \\sqrt{(0-1)^2 + (1-2)^2 + (1+1)^2} = \\sqrt{6}$.', points: 0.5 },
+        { step: 'Bước 3 (0.5 điểm)', description: 'Phương trình mặt cầu tâm $A$: $(x - 1)^2 + (y - 2)^2 + (z + 1)^2 = 6$.', points: 0.5 },
+      ],
+    },
+    {
+      id: 'essay_oxyz_2',
+      type: 'essay',
+      question: 'Trong không gian $Oxyz$, cho ba điểm $A(1; 0; -1), B(2; 3; 0), C(0; 1; 2)$ và đường thẳng $\\Delta: \\frac{x - 1}{1} = \\frac{y}{-1} = \\frac{z + 2}{2}$. Viết phương trình tổng quát mặt phẳng $(ABC)$ và tìm tọa độ giao điểm của $\\Delta$ với $(ABC)$.',
+      maxPoints: 1.5,
+      shortAnswerKey: '0.2',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Tính $\\overrightarrow{AB} = (1; 3; 1), \\overrightarrow{AC} = (-1; 1; 3)$ và $[\\overrightarrow{AB}, \\overrightarrow{AC}] = (8; -4; 4) = 4(2; -1; 1)$.', points: 0.5 },
+        { step: 'Bước 2 (0.5 điểm)', description: 'Phương trình mặt phẳng $(ABC)$: $2(x - 1) - y + (z + 1) = 0 \\iff 2x - y + z - 1 = 0$.', points: 0.5 },
+        { step: 'Bước 3 (0.5 điểm)', description: 'Thay tham số $x = 1 + t, y = -t, z = -2 + 2t$ vào $(ABC)$ tìm được $t = \\frac{1}{5} \\implies M\\left(\\frac{6}{5}; -\\frac{1}{5}; -\\frac{8}{5}\\right)$.', points: 0.5 },
+      ],
+    },
+  ];
+
+  const oxyzShortAnswers: EssayQuestion[] = [
+    {
+      id: 'short_1',
+      type: 'short_answer',
+      question: 'Trong không gian $Oxyz$, tính khoảng cách từ điểm $A(1; 2; 3)$ đến mặt phẳng $(P): 2x - 2y + z + 5 = 0$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '2',
+      rubric: [{ step: 'Bước 1', description: '$d = \\frac{|2(1) - 2(2) + 3 + 5|}{\\sqrt{2^2 + (-2)^2 + 1^2}} = \\frac{6}{3} = 2$.', points: 0.5 }],
+    },
+    {
+      id: 'short_2',
+      type: 'short_answer',
+      question: 'Trong không gian $Oxyz$, mặt cầu $(S)$ đi qua $4$ điểm $O(0;0;0), A(2;0;0), B(0;4;0), C(0;0;6)$ có bán kính $R$ bằng bao nhiêu? (Làm tròn đến hàng phần trăm).',
+      maxPoints: 0.5,
+      shortAnswerKey: '3.74',
+      rubric: [{ step: 'Bước 1', description: 'Tâm $I(1; 2; 3)$, bán kính $R = \\sqrt{1 + 4 + 9} = \\sqrt{14} \\approx 3.74$.', points: 0.5 }],
+    },
+    {
+      id: 'short_3',
+      type: 'short_answer',
+      question: 'Trong không gian $Oxyz$, mặt phẳng $(P)$ đi qua $M(1; -2; 3)$ và song song với mặt phẳng $(Q): 2x + y - 2z + 5 = 0$ có phương trình $2x + by + cz + d = 0$. Giá trị của biểu thức $T = b + c + d$ bằng bao nhiêu?',
+      maxPoints: 0.5,
+      shortAnswerKey: '5',
+      rubric: [{ step: 'Bước 1', description: '$(P): 2(x - 1) + (y + 2) - 2(z - 3) = 0 \\iff 2x + y - 2z + 6 = 0 \\implies T = 1 - 2 + 6 = 5$.', points: 0.5 }],
+    },
+    {
+      id: 'short_4',
+      type: 'short_answer',
+      question: 'Trong không gian $Oxyz$, hình chiếu vuông góc của điểm $A(3; -1; 5)$ lên đường thẳng $d: \\frac{x - 1}{2} = \\frac{y}{1} = \\frac{z - 2}{1}$ là điểm $H(a; b; c)$. Tổng $S = a + b + c$ bằng bao nhiêu?',
+      maxPoints: 0.5,
+      shortAnswerKey: '7',
+      rubric: [{ step: 'Bước 1', description: '$H(1 + 2t; t; 2 + t)$. Từ $\\overrightarrow{AH} \\cdot \\vec{u}_d = 0 \\implies 6t - 6 = 0 \\implies t = 1 \\implies H(3; 1; 3), S = 7$.', points: 0.5 }],
+    },
+    {
+      id: 'short_5',
+      type: 'short_answer',
+      question: 'Trong không gian $Oxyz$, cho hai mặt phẳng $(P): x + 2y - 2z + 3 = 0$ và $(Q): 2x - y + 2z - 1 = 0$. Tính $\\cos\\varphi$ với $\\varphi$ là góc giữa hai mặt phẳng $(P)$ và $(Q)$ (làm tròn kết quả đến hàng phần trăm).',
+      maxPoints: 0.5,
+      shortAnswerKey: '0.44',
+      rubric: [{ step: 'Bước 1', description: '$\\cos\\varphi = \\frac{|1\\cdot 2 + 2(-1) + (-2)(2)|}{3 \\cdot 3} = \\frac{4}{9} \\approx 0.44$.', points: 0.5 }],
+    },
+    {
+      id: 'short_6',
+      type: 'short_answer',
+      question: 'Trong không gian $Oxyz$, cho hai điểm $A(1; -2; 3)$ và $B(5; 2; 1)$. Bán kính của mặt cầu có đường kính $AB$ bằng bao nhiêu?',
+      maxPoints: 0.5,
+      shortAnswerKey: '3',
+      rubric: [{ step: 'Bước 1', description: '$AB = \\sqrt{4^2 + 4^2 + (-2)^2} = \\sqrt{36} = 6 \\implies R = \\frac{AB}{2} = 3$.', points: 0.5 }],
+    },
+  ];
+
+  const essays: EssayQuestion[] = part3Type === 'short_answer' ? oxyzShortAnswers : oxyzEssayQuestions;
+
+  return {
+    id: `exam-${Date.now()}`,
+    title: examTitle,
+    examCode,
+    grade: '12',
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: cleanTopic,
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice,
+    trueFalseQuestions,
+    essays,
+    part4: oxyzEssayQuestions,
+  };
+}
+
 /**
  * Transforms an exam into a 1-part, 2-part, 3-part, or 4-part structure
  * adhering to teacher selections or the extracted matrix specification.
@@ -963,8 +1341,11 @@ export function applyPartsStructure(
     }
   }
 
-  const mcTarget = numOr(matrix?.part1?.totalQuestions, exam.multipleChoice?.length || 12);
-  const tfTarget = numOr(matrix?.part2?.totalQuestions, exam.trueFalseQuestions?.length || 4);
+  const mcTarget = numOr(
+    matrix?.part1?.totalQuestions,
+    effectiveStructure === '1_part' ? Math.min(20, exam.multipleChoice?.length || 20) : Math.min(12, exam.multipleChoice?.length || 12)
+  );
+  const tfTarget = numOr(matrix?.part2?.totalQuestions, Math.min(4, exam.trueFalseQuestions?.length || 4));
   const p3Target = numOr(matrix?.part3?.totalQuestions, exam.essays?.length || 2);
   const p4Target = numOr(matrix?.part4?.totalQuestions, 2);
 
@@ -1057,6 +1438,10 @@ export function applyPartsStructure(
     }));
 
     const p4PtEach = Number((p4Pts / (Math.max(1, p4Target))).toFixed(2));
+    const prebuiltP4 = Array.isArray(exam.part4) && exam.part4.length > 0
+      ? exam.part4.map((q) => ({ ...q, maxPoints: p4PtEach }))
+      : [];
+
     const defaultP4: EssayQuestion[] = [
       {
         id: 'essay_p4_1',
@@ -1091,7 +1476,7 @@ export function applyPartsStructure(
         ],
       },
     ];
-    const essayQuestions = defaultP4.slice(0, Math.max(0, p4Target));
+    const essayQuestions = (prebuiltP4.length > 0 ? prebuiltP4 : defaultP4).slice(0, Math.max(0, p4Target));
 
     return {
       ...exam,

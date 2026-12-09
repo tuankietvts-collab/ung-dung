@@ -150,12 +150,21 @@ export const DocumentExamStudio: React.FC<DocumentExamStudioProps> = ({
 
     try {
       const payload = await prepareDocumentPayload(selectedFile);
+      const hasExplicitGradeInName = /(^|[^0-9])1[012]([^0-9]|$)/.test(payload.fileName.toLowerCase()) ||
+        /toan1[012]/i.test(payload.fileName);
+      const resolvedGrade = hasExplicitGradeInName
+        ? targetGrade
+        : (payload.extractedText ? detectGradeFromFileName(payload.fileName, payload.extractedText) : targetGrade);
+      if (resolvedGrade !== targetGrade) {
+        setTargetGrade(resolvedGrade);
+      }
+
       const result = await digitizeDocumentApi({
         fileName: payload.fileName,
         fileBase64: payload.fileBase64,
         mimeType: payload.mimeType,
         extractedText: payload.extractedText,
-        targetGrade,
+        targetGrade: resolvedGrade,
       });
 
       if (!result.quizData || result.quizData.length === 0) {

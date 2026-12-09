@@ -66,8 +66,15 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
   // 2. Topic heuristics when explicit grade label is absent
   if (
     normalized.includes('nguyên hàm') ||
+    normalized.includes('nguyen ham') ||
     normalized.includes('tích phân') ||
-    normalized.includes('oxyz')
+    normalized.includes('tich phan') ||
+    normalized.includes('oxyz') ||
+    normalized.includes('tọa độ trong không gian') ||
+    normalized.includes('toa do trong khong gian') ||
+    normalized.includes('mặt cầu') ||
+    normalized.includes('mat cau') ||
+    normalized.includes('tích có hướng')
   ) {
     return '12';
   }
@@ -109,6 +116,92 @@ export function getDefaultTopicForGrade(grade: '10' | '11' | '12'): string {
     return 'Hàm Số Bậc Hai, Tam Thức & Bất Phương Trình Bậc Hai';
   }
   return 'Khảo Sát Hàm Số, Cực Trị & Tích Phân';
+}
+
+/**
+ * Smart topic detector from filename + document/outline content.
+ * Ensures single-topic outlines (e.g. "Đề cương Hình học Oxyz") are NOT overwritten
+ * with unrelated general default topics like "Khảo sát hàm số & Tích phân".
+ */
+export function detectTopicFromContent(
+  fileName: string = '',
+  textContent: string = '',
+  grade: '10' | '11' | '12' = '12'
+): string {
+  const combined = `${fileName || ''} ${textContent || ''}`.toLowerCase();
+
+  if (grade === '12') {
+    const hasOxyz =
+      combined.includes('oxyz') ||
+      combined.includes('tọa độ trong không gian') ||
+      combined.includes('toa do trong khong gian') ||
+      combined.includes('tọa độ không gian') ||
+      combined.includes('hình học không gian oxyz') ||
+      combined.includes('hinh hoc oxyz') ||
+      combined.includes('mặt cầu') ||
+      combined.includes('tích có hướng') ||
+      (combined.includes('mặt phẳng') && combined.includes('vectơ pháp tuyến'));
+
+    const hasCalculus =
+      combined.includes('khảo sát hàm số') ||
+      combined.includes('khao sat ham so') ||
+      combined.includes('cực trị') ||
+      combined.includes('tiệm cận') ||
+      combined.includes('tính đơn điệu');
+
+    const hasIntegral =
+      combined.includes('nguyên hàm') ||
+      combined.includes('nguyen ham') ||
+      combined.includes('tích phân') ||
+      combined.includes('tich phan');
+
+    const hasProbStat =
+      combined.includes('xác suất có điều kiện') ||
+      combined.includes('bayes') ||
+      combined.includes('mẫu số liệu ghép nhóm');
+
+    const matched: string[] = [];
+    if (hasCalculus) matched.push('Khảo Sát Hàm Số & Đạo Hàm');
+    if (hasIntegral) matched.push('Nguyên Hàm & Tích Phân');
+    if (hasOxyz) matched.push('Hình Học Không Gian Oxyz');
+    if (hasProbStat) matched.push('Xác Suất Có Điều Kiện & Thống Kê');
+
+    if (matched.length > 0) {
+      return matched.join(', ');
+    }
+  } else if (grade === '11') {
+    const matched: string[] = [];
+    if (combined.includes('lượng giác') || combined.includes('luong giac')) {
+      matched.push('Hàm Số & Phương Trình Lượng Giác');
+    }
+    if (combined.includes('cấp số') || combined.includes('cap so') || combined.includes('dãy số')) {
+      matched.push('Dãy Số, Cấp Số Cộng & Cấp Số Nhân');
+    }
+    if (combined.includes('giới hạn') || combined.includes('liên tục')) {
+      matched.push('Giới Hạn & Hàm Số Liên Tục');
+    }
+    if (combined.includes('mũ') || combined.includes('logarit')) {
+      matched.push('Hàm Số Mũ & Logarit');
+    }
+    if (combined.includes('song song') || combined.includes('vuông góc') || combined.includes('hình chóp') || combined.includes('lăng trụ') || combined.includes('hình học')) {
+      matched.push('Hình Học Không Gian');
+    }
+    if (matched.length > 0) {
+      return matched.join(', ');
+    }
+  } else if (grade === '10') {
+    const matched: string[] = [];
+    if (combined.includes('mệnh đề') || combined.includes('tập hợp')) matched.push('Mệnh Đề & Tập Hợp');
+    if (combined.includes('bất phương trình') || combined.includes('tam thức')) matched.push('Bất Phương Trình & Tam Thức Bậc Hai');
+    if (combined.includes('hàm số bậc hai') || combined.includes('parabol')) matched.push('Hàm Số Bậc Hai');
+    if (combined.includes('vectơ') || combined.includes('oxy') || combined.includes('tọa độ')) matched.push('Vectơ & Phương Pháp Tọa Độ Oxy');
+    if (combined.includes('xác suất') || combined.includes('tổ hợp')) matched.push('Đại Số Tổ Hợp & Xác Suất');
+    if (matched.length > 0) {
+      return matched.join(', ');
+    }
+  }
+
+  return getDefaultTopicForGrade(grade);
 }
 
 /**
@@ -208,9 +301,9 @@ export async function prepareMatrixUploadPayload(file: File): Promise<MatrixUplo
     isMultimodal = true;
   }
 
-  // Detect grade from both filename and extracted text
+  // Detect grade and topic from both filename and extracted text
   const detectedGrade = detectGradeFromFileName(file.name, extractedText);
-  const detectedTopic = getDefaultTopicForGrade(detectedGrade);
+  const detectedTopic = detectTopicFromContent(file.name, extractedText, detectedGrade);
 
   return {
     fileName: file.name,

@@ -50,7 +50,7 @@ import { StudentRosterManagerModal } from './StudentRosterManagerModal';
 import { AssignExamModal } from './AssignExamModal';
 import { ExamLibraryModal } from './ExamLibraryModal';
 import { DocumentExamStudio } from './DocumentExamStudio';
-import { detectGradeFromFileName, getDefaultTopicForGrade, prepareMatrixUploadPayload } from '../services/fileUploadService';
+import { detectGradeFromFileName, detectTopicFromContent, getDefaultTopicForGrade, prepareMatrixUploadPayload } from '../services/fileUploadService';
 import { parseMatrixDocument, createDefaultMatrixForGrade } from '../services/matrixParser';
 import { buildStandardGdptExam } from '../services/standardExamFallback';
 import { parseExamFromDocumentText } from '../services/examFileDigitizer';
@@ -227,9 +227,14 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
         if (payload.extractedText && !parsed.rawMatrixText) {
           parsed.rawMatrixText = payload.extractedText;
         }
+        const resolvedTopic =
+          parsed.topic && !parsed.topic.startsWith('Ma trận ')
+            ? parsed.topic
+            : payload.detectedTopic;
+        parsed.topic = resolvedTopic;
         setParsedMatrix(parsed);
         if (parsed.grade) setGrade(parsed.grade);
-        if (parsed.topic) setTopic(parsed.topic);
+        if (resolvedTopic) setTopic(resolvedTopic);
         if (parsed.part3Type) setPart3Choice(parsed.part3Type);
       }
     } catch (err: any) {
@@ -370,7 +375,8 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
     setError(null);
 
     try {
-      const detectedGrade = detectGradeFromFileName(matrixFileName || '', parsedMatrix?.topic || matrixText || topic);
+      const combinedMatrixRaw = matrixText || parsedMatrix?.rawMatrixText || '';
+      const detectedGrade = detectGradeFromFileName(matrixFileName || '', `${parsedMatrix?.topic || ''} ${combinedMatrixRaw}`);
       const effectiveGrade: '10' | '11' | '12' = (
         parsedMatrix?.grade === '10' || parsedMatrix?.grade === '11' || parsedMatrix?.grade === '12'
           ? parsedMatrix.grade
@@ -378,7 +384,11 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
           ? detectedGrade
           : grade || detectedGrade || '11'
       ) as '10' | '11' | '12';
-      const effectiveTopic = parsedMatrix?.topic || topic || getDefaultTopicForGrade(effectiveGrade);
+      const smartTopic = detectTopicFromContent(matrixFileName || '', combinedMatrixRaw, effectiveGrade);
+      const effectiveTopic =
+        parsedMatrix?.topic && !parsedMatrix.topic.startsWith('Ma trận ')
+          ? parsedMatrix.topic
+          : smartTopic || topic || getDefaultTopicForGrade(effectiveGrade);
       const effectiveMatrixStructure = parsedMatrix?.partsStructure || 'auto';
 
       const generated = await generateExamByMatrix({
@@ -388,7 +398,7 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
         matrixFileBase64: matrixBase64 || undefined,
         matrixFileName: matrixFileName || undefined,
         matrixMimeType: matrixFile?.type || (matrixFileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream'),
-        extractedText: matrixText || parsedMatrix?.rawMatrixText || undefined,
+        extractedText: combinedMatrixRaw || undefined,
         matrix: {
           ...parsedMatrix,
           grade: effectiveGrade,
@@ -453,7 +463,8 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
         }
       }
 
-      const targetG = (grade || detectGradeFromFileName(examFileName || '', effectiveText) || '11') as '10' | '11' | '12';
+      const targetG = (detectGradeFromFileName(examFileName || '', effectiveText || '') || grade || '11') as '10' | '11' | '12';
+      const detectedFileTopic = detectTopicFromContent(examFileName || '', effectiveText || '', targetG);
 
       // 1. If text was extracted from file (Word .docx, txt, xlsx, or pdf), parse real questions directly!
       if (effectiveText && effectiveText.trim().length > 50) {
@@ -469,7 +480,7 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
         }
       }
 
-      // 2. Call digitizeDocumentApi if image/pdf
+      // 2. Call digitizeDocumentApi if image/pdf or study outline
       if (effectiveBase64 || effectiveText) {
         try {
           const res = await digitizeDocumentApi({
@@ -482,7 +493,7 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
           if (res.exam && (res.exam.multipleChoice?.length > 0 || res.exam.trueFalseQuestions?.length > 0 || res.exam.essays?.length > 0)) {
             onExamCreated(res.exam);
             if (showToast) {
-              showToast(`Đã số hóa và tái tạo đề thi thành công từ "${examFileName}"!`);
+              showToast(`Đã tạo đề thi bám sát tài liệu "${examFileName}" thành công!`);
             }
             setIsGenerating(false);
             return;
@@ -495,14 +506,15 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
       // 3. Fallback through generateExamApi
       const generated = await generateExamApi({
         mode: 'recreate',
-        grade: currentExam?.grade || targetG,
-        topic: currentExam ? `Tái tạo tương đương từ ${currentExam.title}` : `Tái tạo từ file ${examFileName}`,
+        grade: recreateSource === 'current_exam' && currentExam?.grade ? currentExam.grade : targetG,
+        topic: recreateSource === 'current_exam' && currentExam ? `Tái tạo tương đương từ ${currentExam.title}` : detectedFileTopic,
         textbook: currentExam?.textbook || textbook,
-        difficulty: 'Giữ nguyên khung cấu trúc kiến thức và độ khó, đổi số liệu, đổi ngữ cảnh, đảo vị trí đáp án đúng',
+        difficulty: 'Giữ nguyên khung cấu trúc kiến thức và độ khó, bám sát 100% nội dung tài liệu/đề cương',
         originalExam: (recreateSource === 'current_exam' && currentExam) ? currentExam : undefined,
-        examFileBase64: recreateSource === 'file_upload' ? examFileBase64 : undefined,
+        examFileBase64: recreateSource === 'file_upload' ? effectiveBase64 : undefined,
         examFileName: recreateSource === 'file_upload' ? examFileName : undefined,
-        extractedText: examFileText || undefined,
+        examFileMimeType: recreateSource === 'file_upload' ? effectiveMime : undefined,
+        extractedText: effectiveText || undefined,
         part3Type: part3Choice,
       });
 

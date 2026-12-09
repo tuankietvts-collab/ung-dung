@@ -1,5 +1,5 @@
 import { ExamMatrixData } from '../types/exam';
-import { detectGradeFromFileName, getDefaultTopicForGrade, prepareMatrixUploadPayload } from './fileUploadService';
+import { detectGradeFromFileName, detectTopicFromContent, getDefaultTopicForGrade, prepareMatrixUploadPayload } from './fileUploadService';
 import { safeParseGeminiResponse } from './safeJsonParser';
 
 /**
@@ -47,9 +47,7 @@ export function createDefaultMatrixForGrade(grade: '10' | '11' | '12' = '11', cu
 }
 
 /**
- * Parses an uploaded matrix document (.pdf, .docx, .xlsx, images).
- * Extracts structure and guarantees that Grade 11 files (e.g. 11.pdf) stay 100% Grade 11!
- * Bóc tách nội dung trực tiếp từ file được tải lên và đồng bộ tuyệt đối với khối lớp.
+ * Parses an uploaded matrix or outline document (.pdf, .docx, .xlsx, images).
  */
 export async function parseMatrixDocument(
   fileOrPayload: File | { fileName: string; fileBase64?: string; mimeType?: string; extractedText?: string }
@@ -75,6 +73,8 @@ export async function parseMatrixDocument(
     detectedGrade = detectGradeFromFileName(fileName, rawText);
   }
 
+  const detectedTopic = detectTopicFromContent(fileName, rawText, detectedGrade);
+
   try {
     const response = await fetch('/api/parse-matrix', {
       method: 'POST',
@@ -99,9 +99,8 @@ export async function parseMatrixDocument(
     }
 
     const data = safeParseGeminiResponse(responseText);
-    const matrix: ExamMatrixData = data.matrix || createDefaultMatrixForGrade(detectedGrade);
+    const matrix: ExamMatrixData = data.matrix || createDefaultMatrixForGrade(detectedGrade, detectedTopic);
 
-    // Sync grade only if missing; keep server's grade if detected accurately
     const finalGrade = (matrix.grade === '10' || matrix.grade === '11' || matrix.grade === '12')
       ? matrix.grade
       : detectedGrade;
@@ -109,6 +108,15 @@ export async function parseMatrixDocument(
 
     if (rawText && !matrix.rawMatrixText) {
       matrix.rawMatrixText = rawText;
+    }
+
+    // If server returned a generic/filename-only topic while we detected a specific topic (e.g. Oxyz), keep specific topic
+    const isGenericTopic =
+      !matrix.topic ||
+      matrix.topic.startsWith('Ma trận đề thi môn Toán') ||
+      matrix.topic.startsWith('Ma trận bóc tách từ file');
+    if (isGenericTopic) {
+      matrix.topic = detectTopicFromContent(fileName, rawText, finalGrade);
     }
 
     // Strict validation: only wipe genuinely leaked Grade 12-only terms when grade is 10/11
@@ -122,7 +130,7 @@ export async function parseMatrixDocument(
         matrix.topic.includes('Oxyz');
 
       if (isLop12Topic) {
-        matrix.topic = getDefaultTopicForGrade('11');
+        matrix.topic = detectTopicFromContent(fileName, rawText, '11');
       }
     } else if (finalGrade === '10') {
       const isLop12Topic =
@@ -134,7 +142,7 @@ export async function parseMatrixDocument(
         matrix.topic.includes('Oxyz');
 
       if (isLop12Topic) {
-        matrix.topic = getDefaultTopicForGrade('10');
+        matrix.topic = detectTopicFromContent(fileName, rawText, '10');
       }
     }
 
@@ -160,8 +168,11 @@ export async function parseMatrixDocument(
     return matrix;
   } catch (err: any) {
     console.warn('[MatrixParser] Server extraction fallback to local detected matrix:', err.message);
-    const fallback = createDefaultMatrixForGrade(detectedGrade, `Ma trận bóc tách từ file: ${fileName}`);
-    if (rawText) fallback.rawMatrixText = rawText;
+    const fallback = createDefaultMatrixForGrade(detectedGrade, detectedTopic);
+    if (rawText) {
+      fallback.rawMatrixText = rawText;
+      fallback.detailedTopics = rawText.split('\n').map(l => l.trim()).filter(l => l.length >= 6).slice(0, 30).join('\n');
+    }
     return fallback;
   }
 }

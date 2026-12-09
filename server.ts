@@ -46,32 +46,34 @@ Nhiệm vụ của bạn là đọc ảnh bài làm viết tay của học sinh,
 5. ĐỊNH DẠNG ĐẦU RA: Phải trả về JSON hợp lệ theo đúng cấu trúc yêu cầu.
 `;
 
+function buildGeminiModelConfig(model: string, config: any = {}) {
+  const merged = {
+    responseMimeType: 'application/json',
+    maxOutputTokens: 16384,
+    ...config,
+    ...(config.generationConfig || {}),
+  };
+  delete merged.generationConfig;
+  // gemini-4-hydrogen prohibits temperature/topP/topK/candidateCount
+  if (model.startsWith('gemini-4')) {
+    delete merged.temperature;
+    delete merged.topP;
+    delete merged.topK;
+    delete merged.candidateCount;
+  }
+  return merged;
+}
+
 /**
  * Resilient Gemini caller that handles 503 (high demand / unavailable),
  * 429 (rate limit), with automatic retry and model fallback.
  */
 async function callGeminiWithResilience(contents: any, config: any = {}): Promise<string> {
-  // Use approved non-deprecated models: prioritize gemini-2.5-flash and gemini-3.8-flash for speed, capacity & reliability
-  const models = ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+  const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
   let lastError: any = null;
 
-  // Strict structured JSON output configuration with maxOutputTokens: 16384 for full exam generation
-  const generationConfig = {
-    responseMimeType: 'application/json',
-    temperature: 0.2,
-    maxOutputTokens: 16384,
-    ...(config.generationConfig || {}),
-  };
-
-  const finalConfig = {
-    responseMimeType: 'application/json',
-    temperature: 0.2,
-    maxOutputTokens: 16384,
-    ...config,
-    ...generationConfig,
-  };
-
   for (const model of models) {
+    const finalConfig = buildGeminiModelConfig(model, config);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         console.log(`[Gemini Engine] Requesting model: ${model} (attempt ${attempt + 1})...`);
@@ -435,7 +437,11 @@ function extractMatrixFromSheetText(sheetText: string, fileName: string): any {
     fullText.includes('toán 12') ||
     fullText.includes('toan 12') ||
     fullText.includes('khối 12') ||
-    fullText.includes('khoi 12')
+    fullText.includes('khoi 12') ||
+    fullText.includes('oxyz') ||
+    fullText.includes('tọa độ trong không gian') ||
+    fullText.includes('nguyên hàm') ||
+    fullText.includes('tích phân')
   ) {
     detectedGrade = '12';
   } else if (
@@ -608,8 +614,24 @@ function extractMatrixFromSheetText(sheetText: string, fileName: string): any {
     .slice(0, 35);
   const detailedTopics = topicCandidateLines.join('\n');
 
+  // Detect focused topic instead of generic label
+  let detectedTopic = `Ma trận đề thi môn Toán Lớp ${detectedGrade} (${fileName || 'tài liệu'})`;
+  if (detectedGrade === '12') {
+    const tList: string[] = [];
+    if (fullText.includes('khảo sát hàm số') || fullText.includes('cực trị') || fullText.includes('tiệm cận')) {
+      tList.push('Khảo Sát Hàm Số & Đạo Hàm');
+    }
+    if (fullText.includes('nguyên hàm') || fullText.includes('tích phân')) {
+      tList.push('Nguyên Hàm & Tích Phân');
+    }
+    if (fullText.includes('oxyz') || fullText.includes('tọa độ trong không gian') || fullText.includes('tọa độ không gian') || fullText.includes('mặt cầu')) {
+      tList.push('Hình Học Không Gian Oxyz');
+    }
+    if (tList.length > 0) detectedTopic = tList.join(', ');
+  }
+
   return {
-    topic: `Ma trận đề thi môn Toán Lớp ${detectedGrade} (${fileName || 'tài liệu'})`,
+    topic: detectedTopic,
     grade: detectedGrade,
     textbook: 'Kết Nối Tri Thức Với Cuộc Sống',
     durationMinutes: 45,
@@ -836,6 +858,44 @@ TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
     parsedMatrix.part3 = normalizePart(parsedMatrix.part3, algorithmicMatrix.part3, 'Phần III: Trả lời ngắn / Tự luận');
     parsedMatrix.part4 = normalizePart(parsedMatrix.part4, algorithmicMatrix.part4, 'Phần IV: Tự luận');
 
+    // If the uploaded document is a topic outline / study guide ("đề cương") with 0 explicit question counts across all parts,
+    // initialize standard GDPT 2018 3-part distribution (12 MC / 4 TF / 6 SA or 2 Essay) while keeping its extracted topic!
+    if (
+      parsedMatrix.part1.totalQuestions === 0 &&
+      parsedMatrix.part2.totalQuestions === 0 &&
+      parsedMatrix.part3.totalQuestions === 0 &&
+      parsedMatrix.part4.totalQuestions === 0
+    ) {
+      parsedMatrix.part1 = {
+        title: 'Phần I: TN nhiều lựa chọn (4 phương án)',
+        nhanBiet: 6,
+        thongHieu: 4,
+        vanDung: 2,
+        vanDungCao: 0,
+        totalQuestions: 12,
+        points: 3.0,
+      };
+      parsedMatrix.part2 = {
+        title: 'Phần II: TN Đúng / Sai',
+        nhanBiet: 2,
+        thongHieu: 1,
+        vanDung: 1,
+        vanDungCao: 0,
+        totalQuestions: 4,
+        points: 4.0,
+      };
+      const isEssayOutline = parsedMatrix.part3Type === 'essay';
+      parsedMatrix.part3 = {
+        title: isEssayOutline ? 'Phần III: Tự luận giải toán' : 'Phần III: Trả lời ngắn',
+        nhanBiet: 0,
+        thongHieu: isEssayOutline ? 1 : 2,
+        vanDung: isEssayOutline ? 1 : 4,
+        vanDungCao: 0,
+        totalQuestions: isEssayOutline ? 2 : 6,
+        points: 3.0,
+      };
+    }
+
     // Unify 2-part / 3-part if AI placed Tự luận in part4 with part3 empty & part2 empty or full
     const p1Q = parsedMatrix.part1.totalQuestions;
     const p2Q = parsedMatrix.part2.totalQuestions;
@@ -891,8 +951,10 @@ TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
       parsedMatrix.partsStructure = '3_parts';
     }
 
-    parsedMatrix.durationMinutes = numOr(parsedMatrix.durationMinutes, algorithmicMatrix.durationMinutes || 45);
-    parsedMatrix.totalPoints = numOr(parsedMatrix.totalPoints, 10.0);
+    const parsedDur = numOr(parsedMatrix.durationMinutes, 0);
+    parsedMatrix.durationMinutes = parsedDur > 0 ? parsedDur : (algorithmicMatrix.durationMinutes || 45);
+    const parsedTot = numOr(parsedMatrix.totalPoints, 0);
+    parsedMatrix.totalPoints = parsedTot > 0 ? parsedTot : 10.0;
 
     // Grade sync: trust parsedMatrix.grade if valid 10/11/12 and wasn't overridden by explicit filename grade
     const validParsedGrade = parsedMatrix.grade === '10' || parsedMatrix.grade === '11' || parsedMatrix.grade === '12' ? parsedMatrix.grade : null;
@@ -958,26 +1020,27 @@ app.post('/api/digitize-document', async (req, res) => {
 
     const promptInstruction = `
 Bạn là chuyên gia số hóa đề thi môn Toán và khảo thí GDPT 2018.
-Nhiệm vụ TỐI QUAN TRỌNG: Đọc kỹ tài liệu đính kèm (từ file "${fileName}") và trích xuất/chuyển đổi CHÍNH XÁC 100% CÁC CÂU HỎI TRONG ĐỀ GỐC NÀY.
-TUYỆT ĐỐI KHÔNG TỰ BỊA RA ĐỀ KHÁC, KHÔNG ĐỔI THÀNH ĐỀ MẶC ĐỊNH KHÔNG LIÊN QUAN. GIỮ ĐÚNG NỘI DUNG, CÔNG THỨC TOÁN HỌC VÀ ĐÁP ÁN CỦA ĐỀ GỐC.
+Nhiệm vụ TỐI QUAN TRỌNG: Đọc kỹ toàn bộ tài liệu đính kèm (từ file "${fileName}") và xử lý CHÍNH XÁC theo đúng loại tài liệu:
+- TRƯỜNG HỢP A (Nếu tài liệu là ĐỀ THI CÓ SẴN các câu hỏi trắc nghiệm A, B, C, D / Đúng-Sai / Trả lời ngắn): Trích xuất và giữ nguyên 100% nội dung, công thức toán học và đáp án các câu hỏi của đề gốc.
+- TRƯỜNG HỢP B (Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP, CHUYÊN ĐỀ KIẾN THỨC, HOẶC DANH SÁCH DẠNG BÀI TẬP — ví dụ: Đề cương Hình học không gian Oxyz): KHÔNG trả về rỗng và TUYỆT ĐỐI KHÔNG tạo đề chung chung ngoài đề cương! Hãy đọc kỹ toàn bộ chuyên đề, công thức, dạng toán và bài tập trong đề cương rồi SOẠN NGAY một bộ đề thi chuẩn GDPT 2018 (gồm 12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn) BÁM SÁT 100% ĐÚNG CHỦ ĐỀ VÀ DẠNG BÀI TRONG ĐỀ CƯƠNG ĐÓ (ví dụ nếu đề cương là Hình học Oxyz thì 100% câu hỏi phải thuộc Oxyz, tuyệt đối không cho Khảo sát hàm số hay Tích phân).
 
 QUY TẮC CÔNG THỨC & NỘI DUNG BẮT BUỘC:
-1. Công thức Toán: Bọc TẤT CẢ công thức, ký hiệu toán học, biểu thức bằng cú pháp LaTeX chuẩn trong dấu đô-la đơn $...$ hoặc $$...$$ (Ví dụ: $f(x) = x^2 - 3x + 2$, $\\int_0^1 x\\,\\mathrm{d}x$, $(-\\infty; 2)$).
+1. Công thức Toán: Bọc TẤT CẢ công thức, ký hiệu toán học, biểu thức bằng cú pháp LaTeX chuẩn trong dấu đô-la đơn $...$ hoặc $$...$$ (Ví dụ: $f(x) = x^2 - 3x + 2$, $\\overrightarrow{AB}$, $(-\\infty; 2)$).
 2. Tiền tố câu hỏi: KHÔNG ghi "Câu 1:", "Câu 2:" ở đầu trường 'question' vì giao diện sẽ tự động đánh số.
 3. Đáp án: Đảm bảo có đầy đủ các lựa chọn A, B, C, D trong mảng options của Phần I. Xác định chính xác phương án đúng (A, B, C, hoặc D) và viết lời giải thích chi tiết.
-4. Trích xuất đầy đủ cả 3 phần của đề thi GDPT 2018 (nếu tài liệu có):
+4. Xuất đầy đủ cả 3 phần của đề thi GDPT 2018 (trừ khi tài liệu chỉ định rõ cấu trúc phần khác):
    - Phần I: Trắc nghiệm 4 lựa chọn (multipleChoice)
    - Phần II: Trắc nghiệm Đúng/Sai (trueFalseQuestions) kèm 4 ý a, b, c, d
-   - Phần III: Câu trả lời ngắn hoặc Tự luận (essays)
+   - Phần III: Câu trả lời ngắn hoặc Tự luận (essays) — với trả lời ngắn, mỗi câu chỉ có 1 đáp số con số duy nhất.
 
 BẮT BUỘC trả về DUY NHẤT định dạng JSON thuần túy (không bọc markdown \`\`\`json ngoài JSON) với schema:
 {
-  "title": "ĐỀ THI TÁI TẠO TỪ ${fileName.replace(/\\.[^/.]+$/, '').toUpperCase()}",
+  "title": "ĐỀ KIỂM TRA BÁM SÁT ${fileName.replace(/\\.[^/.]+$/, '').toUpperCase()}",
   "examCode": "SH-${Math.floor(100 + Math.random() * 900)}",
   "grade": "${targetGrade}",
   "durationMinutes": 45,
   "totalPoints": 10,
-  "topic": "Số hóa từ file: ${fileName}",
+  "topic": "<chủ đề chính xác trích từ tài liệu, vd: Hình Học Không Gian Oxyz>",
   "part3Type": "short_answer",
   "multipleChoice": [
     {
@@ -1037,17 +1100,59 @@ BẮT BUỘC trả về DUY NHẤT định dạng JSON thuần túy (không bọ
     }
 
     const responseText = await callGeminiWithResilience(payload, {
-      systemInstruction: `Bạn là chuyên gia số hóa đề thi môn Toán và khảo thí GDPT 2018.
-Chỉ dẫn bắt buộc tối thượng: "Trích xuất và tái tạo CHÍNH XÁC 100% từng câu hỏi, công thức LaTeX và phương án A, B, C, D từ file đề gốc của giáo viên (hoặc chỉ đổi số liệu tương đương khi giáo viên chọn tạo đề tương tự), TUYỆT ĐỐI KHÔNG tự ý bỏ qua file gốc để sinh đề mẫu khác".\n${STRICT_JSON_SYSTEM_INSTRUCTION}`,
+      systemInstruction: `Bạn là chuyên gia số hóa đề thi và biên soạn đề theo đề cương môn Toán GDPT 2018.
+- Nếu file là ĐỀ THI CÓ SẴN câu hỏi: Trích xuất CHÍNH XÁC 100% câu hỏi, công thức LaTeX và đáp án từ đề gốc.
+- Nếu file là ĐỀ CƯƠNG ÔN TẬP / CHUYÊN ĐỀ (ví dụ Đề cương Hình học Oxyz): Soạn đầy đủ bộ đề thi GDPT 2018 (12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn chỉ điền 1 con số) bám sát 100% các chủ đề trong đề cương, tuyệt đối không lạc sang chuyên đề khác.\n${STRICT_JSON_SYSTEM_INSTRUCTION}`,
       responseMimeType: 'application/json',
       temperature: 0.1,
-      maxOutputTokens: 8192,
+      maxOutputTokens: 16384,
     });
 
     const parsed = safeParseGeminiResponse(responseText);
     const rawMc = Array.isArray(parsed.multipleChoice) && parsed.multipleChoice.length > 0
       ? parsed.multipleChoice
       : Array.isArray(parsed.questions) ? parsed.questions : [];
+    const rawTf = Array.isArray(parsed.trueFalseQuestions) ? parsed.trueFalseQuestions : [];
+    const rawEssays = Array.isArray(parsed.essays) ? parsed.essays : [];
+    const hasMultiParts = rawTf.length > 0 || rawEssays.length > 0;
+    const mcTotalPts = hasMultiParts ? 3.0 : 10.0;
+
+    const mcList = rawMc.map((q: any, idx: number) => {
+      let correct = (q.correctAnswer || 'A').toString().trim().toUpperCase().slice(0, 1);
+      if (!['A', 'B', 'C', 'D'].includes(correct)) correct = 'A';
+      const cleanQ = (q.question || '').replace(/^Câu\s*\d+\s*[:.]*\s*/i, '').trim();
+      return {
+        id: `mc_${idx + 1}`,
+        question: cleanQ,
+        options: Array.isArray(q.options) && q.options.length >= 2 ? q.options : ['A. Đúng', 'B. Sai', 'C. Không xác định', 'D. Khác'],
+        correctAnswer: correct,
+        points: Number((mcTotalPts / (rawMc.length || 1)).toFixed(2)),
+        explanation: q.explanation || '',
+      };
+    });
+
+    const tfList = rawTf.map((tf: any, idx: number) => ({
+      id: `tf_${idx + 1}`,
+      prompt: (tf.prompt || '').replace(/^(?:Câu|Bài)\s*\d+\s*(\(.*?\))?\s*[:.]*\s*/i, '').trim(),
+      pointsPerSub: tf.pointsPerSub || 0.25,
+      items: Array.isArray(tf.items) ? tf.items : [
+        { key: 'a', statement: 'Mệnh đề a', isCorrect: true },
+        { key: 'b', statement: 'Mệnh đề b', isCorrect: false },
+        { key: 'c', statement: 'Mệnh đề c', isCorrect: true },
+        { key: 'd', statement: 'Mệnh đề d', isCorrect: false },
+      ],
+    }));
+
+    const essayList = rawEssays.map((es: any, idx: number) => ({
+      id: `essay_${idx + 1}`,
+      question: (es.question || '').replace(/^(?:Câu|Bài)\s*\d+\s*[:.]*\s*/i, '').trim(),
+      maxPoints: es.maxPoints || 0.5,
+      shortAnswerKey: es.shortAnswerKey || undefined,
+      rubric: Array.isArray(es.rubric) ? es.rubric : undefined,
+    }));
+
+    const activeParts = [mcList.length > 0, tfList.length > 0, essayList.length > 0].filter(Boolean).length;
+    const partsStructure = activeParts === 1 ? '1_part' : activeParts === 2 ? '2_parts' : '3_parts';
 
     const formattedExam = {
       id: `exam-${Date.now()}`,
@@ -1060,37 +1165,15 @@ Chỉ dẫn bắt buộc tối thượng: "Trích xuất và tái tạo CHÍNH X
       topic: parsed.topic || `Số hóa từ file: ${fileName}`,
       createdAt: new Date().toISOString().split('T')[0],
       part3Type: parsed.part3Type || 'short_answer',
-      multipleChoice: rawMc.map((q: any, idx: number) => {
-        let correct = (q.correctAnswer || 'A').toString().trim().toUpperCase().slice(0, 1);
-        if (!['A', 'B', 'C', 'D'].includes(correct)) correct = 'A';
-        const cleanQ = (q.question || '').replace(/^Câu\s*\d+\s*[:.]*\s*/i, '').trim();
-        return {
-          id: `mc_${idx + 1}`,
-          question: cleanQ,
-          options: Array.isArray(q.options) && q.options.length >= 2 ? q.options : ['A. Đúng', 'B. Sai', 'C. Không xác định', 'D. Khác'],
-          correctAnswer: correct,
-          points: Number((10 / (rawMc.length || 1)).toFixed(2)),
-          explanation: q.explanation || '',
-        };
-      }),
-      trueFalseQuestions: Array.isArray(parsed.trueFalseQuestions) ? parsed.trueFalseQuestions.map((tf: any, idx: number) => ({
-        id: `tf_${idx + 1}`,
-        prompt: (tf.prompt || '').replace(/^(?:Câu|Bài)\s*\d+\s*(\(.*?\))?\s*[:.]*\s*/i, '').trim(),
-        pointsPerSub: tf.pointsPerSub || 0.25,
-        items: Array.isArray(tf.items) ? tf.items : [
-          { key: 'a', statement: 'Mệnh đề a', isCorrect: true },
-          { key: 'b', statement: 'Mệnh đề b', isCorrect: false },
-          { key: 'c', statement: 'Mệnh đề c', isCorrect: true },
-          { key: 'd', statement: 'Mệnh đề d', isCorrect: false },
-        ],
-      })) : [],
-      essays: Array.isArray(parsed.essays) ? parsed.essays.map((es: any, idx: number) => ({
-        id: `essay_${idx + 1}`,
-        question: (es.question || '').replace(/^(?:Câu|Bài)\s*\d+\s*[:.]*\s*/i, '').trim(),
-        maxPoints: es.maxPoints || 0.5,
-        shortAnswerKey: es.shortAnswerKey || undefined,
-        rubric: Array.isArray(es.rubric) ? es.rubric : undefined,
-      })) : [],
+      partsCount: activeParts || 3,
+      partsStructure,
+      multipleChoice: mcList,
+      trueFalseQuestions: tfList,
+      essays: essayList,
+      part1: mcList,
+      part2: tfList,
+      part3: essayList,
+      part4: [],
     };
 
     return res.json({
@@ -1289,7 +1372,17 @@ app.post('/api/generate-exam', async (req, res) => {
     // ==========================================
     let effectiveGrade = grade || activeMatrix?.grade || '12';
     const lowerFileName = (matrixFileName || examFileName || '').toLowerCase();
-    const combinedText = (lowerFileName + ' ' + (activeMatrix?.topic || '') + ' ' + (topic || '')).toLowerCase();
+    const combinedText = (
+      lowerFileName +
+      ' ' +
+      (activeMatrix?.topic || '') +
+      ' ' +
+      (topic || '') +
+      ' ' +
+      (extractedMatrixText || '') +
+      ' ' +
+      (extractedExamText || '')
+    ).toLowerCase();
 
     if (
       /(^|[^0-9])11([^0-9]|$)/.test(lowerFileName) ||
@@ -1318,7 +1411,9 @@ app.post('/api/generate-exam', async (req, res) => {
       combinedText.includes('lớp 12') ||
       combinedText.includes('lop 12') ||
       combinedText.includes('khối 12') ||
-      combinedText.includes('khoi 12')
+      combinedText.includes('khoi 12') ||
+      combinedText.includes('oxyz') ||
+      combinedText.includes('tọa độ trong không gian')
     ) {
       effectiveGrade = '12';
     }
@@ -1382,11 +1477,12 @@ TỔNG CỘNG XUẤT ĐỦ 100%: ${totalTargetQuestions} CÂU HỎI. Nếu phầ
 
       systemDirectives = `
 Bạn là chuyên gia thẩm định và ra đề thi Toán THPT Việt Nam (Chương trình GDPT 2018).
-NHIỆM VỤ ĐẶC BIỆT BẮT BUỘC — TUYỆT ĐỐI TUÂN THỦ MA TRẬN 100%:
-Hãy đọc kỹ toàn bộ nội dung ma trận (${matrixFileName || 'Ma trận giáo viên'}) và ra đề KHỚP ĐÚNG 100% TỪNG PHẦN, TỪNG CHỦ ĐỀ, TỪNG MỨC ĐỘ NHẬN THỨC VÀ ĐÚNG SỐ LƯỢNG CÂU HỎI ĐÃ ĐƯỢC CHỐT DƯỚI ĐÂY:
+NHIỆM VỤ ĐẶC BIỆT BẮT BUỘC — TUYỆT ĐỐI TUÂN THỦ MA TRẬN / ĐỀ CƯƠNG 100%:
+Hãy đọc kỹ toàn bộ nội dung file tải lên (${matrixFileName || 'Ma trận / Đề cương giáo viên'}) và ra đề KHỚP ĐÚNG 100% TỪNG PHẦN, TỪNG CHỦ ĐỀ TRONG FILE, TỪNG MỨC ĐỘ NHẬN THỨC VÀ ĐÚNG SỐ LƯỢNG CÂU HỎI ĐÃ ĐƯỢC CHỐT DƯỚI ĐÂY:
+- CHÚ Ý ĐẶC BIỆT: Nếu file tải lên là ĐỀ CƯƠNG ÔN TẬP của một chuyên đề riêng biệt (ví dụ: chỉ nói về Hình học không gian Oxyz), TẤT CẢ CÁC CÂU HỎI PHẢI NẰM TRONG ĐỀ CƯƠNG ĐÓ — TUYỆT ĐỐI KHÔNG đưa câu hỏi của chuyên đề khác không có trong file (như Khảo sát hàm số hay Tích phân nếu đề cương chỉ có Oxyz)!
 - KHỐI LỚP BẮT BUỘC: TOÁN LỚP ${effectiveGrade}. TUYỆT ĐỐI KHÔNG ra kiến thức của lớp khác!
-- CHỦ ĐỀ CHÍNH TRONG MA TRẬN: "${effectiveTopic}".
-${activeMatrix?.detailedTopics ? `- CHI TIẾT PHÂN BỐ CHỦ ĐỀ & MỨC ĐỘ TRONG MA TRẬN:\n${activeMatrix.detailedTopics}\n` : ''}
+- CHỦ ĐỀ CHÍNH TRONG MA TRẬN / ĐỀ CƯƠNG: "${effectiveTopic}".
+${activeMatrix?.detailedTopics ? `- CHI TIẾT NỘI DUNG / PHÂN BỐ CHỦ ĐỀ TRONG FILE:\n${activeMatrix.detailedTopics}\n` : ''}
 - BẢNG CHỐT SỐ LƯỢNG CÂU HỎI & ĐIỂM TỪNG PHẦN (BẮT BUỘC XUẤT ĐÚNG CHÍNH XÁC):
   * Phần I (Trắc nghiệm 4 lựa chọn - multipleChoice/part1): ${mcTargetCount} câu (NB: ${p1NB}, TH: ${p1TH}, VD: ${p1VD}, VDC: ${p1VDC}) — Tổng điểm: ${mcPoints}đ. ${mcTargetCount === 0 ? 'KHÔNG CÓ -> trả về []' : `PHẢI XUẤT ĐỦ ĐÚNG ${mcTargetCount} CÂU!`}
   * Phần II (Trắc nghiệm Đúng/Sai - trueFalseQuestions/part2): ${tfTargetCount} câu (NB: ${p2NB}, TH: ${p2TH}, VD: ${p2VD}, VDC: ${p2VDC}) — Tổng điểm: ${tfPoints}đ. ${tfTargetCount === 0 ? 'KHÔNG CÓ -> trả về []' : `PHẢI XUẤT ĐỦ ĐÚNG ${tfTargetCount} CÂU, mỗi câu đủ 4 ý a, b, c, d!`}
@@ -1396,7 +1492,7 @@ TỔNG CỘNG TOÀN ĐỀ: Đúng chính xác ${totalTargetQuestions} câu hỏi
 `;
     }
     // =========================================================================
-    // CƠ CHẾ 3: TÁI TẠO ĐỀ (TÁI TẠO ĐỀ GIỐNG 100% FILE GỐC HOẶC TƯƠNG ĐƯƠNG)
+    // CƠ CHẾ 3: TÁI TẠO ĐỀ (TỪ ĐỀ GỐC HOẶC ĐỀ CƯƠNG ÔN TẬP)
     // =========================================================================
     else if (mode === 'recreate') {
       let originalExamContext = '';
@@ -1429,17 +1525,16 @@ ${JSON.stringify({
 
       if (examFileBase64 || matrixFileBase64 || req.body.extractedText) {
         systemDirectives = `
-BẠN ĐANG THỰC HIỆN CƠ CHẾ: SỐ HÓA VÀ TÁI TẠO ĐỀ THI TỪ FILE ĐỀ GỐC CỦA GIÁO VIÊN ("${examFileName || matrixFileName || 'Tài liệu đề thi'}").
+BẠN ĐANG THỰC HIỆN CƠ CHẾ: SỐ HÓA ĐỀ THI HOẶC TẠO ĐỀ TỪ ĐỀ CƯƠNG TẢI LÊN ("${examFileName || matrixFileName || 'Tài liệu giáo viên'}").
 CHỈ DẪN NGHIÊM NGẶT BẮT BUỘC:
-"Trích xuất và tái tạo CHÍNH XÁC 100% từng câu hỏi, công thức LaTeX và phương án A, B, C, D từ file đề gốc của giáo viên (hoặc chỉ đổi số liệu tương đương khi giáo viên chọn tạo đề tương tự), TUYỆT ĐỐI KHÔNG tự ý bỏ qua file gốc để sinh đề mẫu khác".
-1. HÃY ĐỌC THẬT KỸ TOÀN BỘ FILE ĐÍNH KÈM VÀ TÁI TẠO ĐÚNG CHÍNH XÁC 100% CÁC CÂU HỎI TRONG ĐỀ GỐC ĐƯỢC TẢI LÊN.
-2. GIỮ NGUYÊN VẸN NỘI DUNG, SỐ LIỆU, CÔNG THỨC TOÁN HỌC, 4 PHƯƠNG ÁN A-B-C-D VÀ ĐÁP ÁN CỦA ĐỀ GỐC.
-3. TUYỆT ĐỐI KHÔNG BỊA ĐỀ MỚI, KHÔNG ĐỔI SỐ LIỆU, KHÔNG HIỂN THỊ ĐỀ MẶC ĐỊNH KHÔNG LIÊN QUAN!
-4. Trích xuất đầy đủ cả 3 phần:
+1. HÃY ĐỌC THẬT KỸ TOÀN BỘ NỘI DUNG FILE ĐÍNH KÈM:
+   - Nếu file là ĐỀ THI HOÀN CHỈNH (đã có sẵn câu hỏi trắc nghiệm 4 lựa chọn A, B, C, D / Đúng-Sai / Trả lời ngắn): Trích xuất chính xác 100% các câu hỏi, số liệu, công thức và đáp án của đề gốc.
+   - Nếu file là ĐỀ CƯƠNG ÔN TẬP / CHUYÊN ĐỀ KIẾN THỨC / DANH SÁCH DẠNG BÀI (ví dụ Đề cương Hình học Oxyz): Hãy SOẠN MỚI một bộ đề thi chuẩn GDPT 2018 BÁM SÁT 100% CÁC NỘI DUNG, CÔNG THỨC VÀ DẠNG BÀI TRONG ĐỀ CƯƠNG ĐÓ (tuyệt đối không đưa kiến thức ngoài đề cương vào đề!).
+2. TUYỆT ĐỐI KHÔNG BỎ QUA FILE ĐÍNH KÈM ĐỂ SINH ĐỀ MẶC ĐỊNH KHÔNG LIÊN QUAN!
+3. Xuất đầy đủ các phần theo cấu trúc chuẩn:
    - Phần I: Câu hỏi trắc nghiệm 4 lựa chọn (A, B, C, D)
    - Phần II: Câu hỏi Đúng / Sai (kèm 4 ý a, b, c, d)
    - Phần III: Câu hỏi trả lời ngắn hoặc Tự luận
-5. Với các câu hỏi có hình vẽ thực tế phức tạp (hình học không gian 3D, đồ thị thực tế, bảng biến thiên phức tạp), hãy trích xuất đầy đủ văn bản đề bài chữ và công thức để giáo viên có thể dùng công cụ cắt ảnh từ đề gốc dán trực tiếp vào câu hỏi.
 `;
       } else {
         systemDirectives = `
@@ -2238,17 +2333,15 @@ async function callGeminiHomeworkWithResilience(contents: any, config: any = {})
   if (!process.env.GEMINI_API_KEY) {
     throw new Error('Máy chủ chưa cấu hình GEMINI_API_KEY để chấm bài bằng AI.');
   }
-  const models = ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+  const models = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
   let lastError: any = null;
 
-  const finalConfig = {
-    responseMimeType: 'application/json',
-    temperature: 0.2,
-    maxOutputTokens: 8192,
-    ...config,
-  };
-
   for (const model of models) {
+    const finalConfig = buildGeminiModelConfig(model, {
+      responseMimeType: 'application/json',
+      maxOutputTokens: 8192,
+      ...config,
+    });
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         console.log(`[Gemini Homework Grader] Requesting model: ${model} (attempt ${attempt + 1})...`);

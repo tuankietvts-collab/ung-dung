@@ -158,8 +158,20 @@ export function parseExamFromDocumentText(
     });
   }
 
-  // If nothing could be extracted, return null to let standard generator handle
-  if (multipleChoice.length === 0 && trueFalseQuestions.length === 0 && essays.length === 0) {
+  // Guard against mis-parsing a study guide / outline ("đề cương") that only contains
+  // bare topic/exercise headings ("Bài 1...", "Câu 1...") with no real A/B/C/D options!
+  const realMcCount = multipleChoice.filter(
+    (mc) => mc.options.some((opt) => !/^([A-D])\.\s*Phương án \1$/i.test(opt.trim()))
+  ).length;
+
+  // If this looks like a study outline (no real MCQ options AND no TF items), return null
+  // so Gemini / outline-aware generator produces a complete structured exam from the outline!
+  const isOutlineLike =
+    /đề\s*cương|de\s*cuong|ôn\s*tập|kiến\s*thức\s*trọng\s*tâm|chuyên\s*đề/i.test(cleanText) &&
+    realMcCount === 0 &&
+    trueFalseQuestions.length === 0;
+
+  if (isOutlineLike || (realMcCount === 0 && trueFalseQuestions.length === 0 && essays.length === 0)) {
     return null;
   }
 
@@ -176,7 +188,7 @@ export function parseExamFromDocumentText(
     topic: `Tài liệu tải lên: ${fileName || 'Đề thi chuẩn'}`,
     createdAt: new Date().toISOString().split('T')[0],
     part3Type: essays.length > 0 && essays.some(e => e.rubric && e.rubric.length > 0) ? 'essay' : 'short_answer',
-    multipleChoice: multipleChoice.length > 0 ? multipleChoice : [],
+    multipleChoice: realMcCount > 0 ? multipleChoice : [],
     trueFalseQuestions,
     essays,
   };

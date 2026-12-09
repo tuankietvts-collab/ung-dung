@@ -4,6 +4,7 @@ import { Exam, EssayGradingResult, RubricStep, StudentSubmission, ExamMatrixData
 import { generateExamByPrompt, generateExamByMatrix, recreateExamWithVariations } from './examGenerator';
 import { safeParseGeminiResponse } from './safeJsonParser';
 import { buildStandardGdptExam } from './standardExamFallback';
+import { detectGradeFromFileName, detectTopicFromContent } from './fileUploadService';
 
 import { parseExamFromDocumentText } from './examFileDigitizer';
 
@@ -155,10 +156,14 @@ export async function digitizeDocumentApi(payload: {
     console.warn('[DigitizeDocument] Endpoint notice:', err.message);
   }
 
-  // 3. Fallback: Parse whatever text exists or build standard exam with authentic topic
+  // 3. Fallback: Build standard exam grounded in the uploaded file's detected grade, topic & extracted text
+  const detectedGrade = (payload.targetGrade || detectGradeFromFileName(payload.fileName, payload.extractedText || '')) as '10' | '11' | '12';
+  const detectedTopic = detectTopicFromContent(payload.fileName, payload.extractedText || '', detectedGrade);
   const exam = buildStandardGdptExam({
-    grade: payload.targetGrade || '11',
+    grade: detectedGrade,
+    topic: detectedTopic,
     matrixFileName: payload.fileName,
+    extractedText: payload.extractedText,
   });
   const quizData: DocumentQuestionItem[] = (exam.multipleChoice || []).map((mc, idx) => ({
     id: idx + 1,
@@ -199,6 +204,7 @@ export interface GenerateExamParams {
   originalExam?: Exam;
   examFileBase64?: string;
   examFileName?: string;
+  examFileMimeType?: string;
   extractedText?: string;
 }
 
