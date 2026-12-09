@@ -54,7 +54,7 @@ import {
   getStoredRegisteredUsers,
   saveRegisteredUsersListLocally
 } from '../services/firebase';
-import { collection, onSnapshot, doc, updateDoc } from 'firebase/firestore';
+import { collection, onSnapshot } from 'firebase/firestore';
 import { encodeSchoolName, encodeSubjectName } from '../services/schoolEncoder';
 
 interface AdminPortalViewProps {
@@ -147,22 +147,23 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     const unsub = onSnapshot(
       collection(db, 'teachers'),
       (snapshot) => {
-        const firestoreList: AppUser[] = [];
+        const byUsername = new Map<string, AppUser>();
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as any;
           const id = docSnap.id;
+          const resolvedUsername = String(data.username || id || '').trim();
           const isAppr = data.status === 'active' || (data.status !== 'pending' && data.isApproved === true);
           const createdAtStr =
             typeof data.createdAt === 'number'
               ? new Date(data.createdAt).toISOString()
               : data.createdAt || new Date().toISOString();
 
-          firestoreList.push({
+          const teacherObj = {
             uid: id,
-            role: 'teacher',
-            fullName: data.fullName || data.name || id,
-            username: data.username || id,
-            email: data.email || (data.username?.includes('@') ? data.username : `${data.username || id}@edumath.edu.vn`),
+            role: data.role === 'admin' ? 'admin' : 'teacher',
+            fullName: data.fullName || data.name || resolvedUsername || id,
+            username: resolvedUsername,
+            email: data.email || (resolvedUsername.includes('@') ? resolvedUsername : `${resolvedUsername}@edumath.edu.vn`),
             school: data.school || data.schoolFullName || 'THPT Võ Thị Sáu',
             schoolCode: data.schoolCode || encodeSchoolName(data.school || 'THPT Võ Thị Sáu'),
             subject: data.subject || data.subjectFullName || 'Toán',
@@ -172,9 +173,25 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
             status: data.status || (isAppr ? 'active' : 'pending'),
             approvedAt: data.approvedAt,
             approvedBy: data.approvedBy,
-          } as any);
+          } as AppUser;
+
+          const dedupKey = resolvedUsername.toLowerCase().replace(/[^a-z0-9_]/g, '_') || id.toLowerCase();
+          const existing = byUsername.get(dedupKey);
+          if (!existing) {
+            byUsername.set(dedupKey, teacherObj);
+          } else {
+            const existingApproved = existing.isApproved === true;
+            const nextApproved = teacherObj.isApproved === true;
+            const preferNext =
+              (!existingApproved && nextApproved) ||
+              (existingApproved === nextApproved && existing.uid.startsWith('user_') && !teacherObj.uid.startsWith('user_'));
+            if (preferNext) {
+              byUsername.set(dedupKey, teacherObj);
+            }
+          }
         });
 
+        const firestoreList = Array.from(byUsername.values());
         firestoreList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setTeachers(firestoreList);
       },
@@ -192,28 +209,10 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
-  // Khi Admin bấm Duyệt, cập nhật updateDoc(doc(db, 'teachers', id), { status: 'active' })
   const handleToggleApproval = async (teacher: AppUser, approve: boolean) => {
     setActionLoadingId(teacher.uid);
     try {
-      const cleanId = teacher.uid.trim().toLowerCase().replace(/[\s]/g, '');
-      const newStatus = approve ? 'active' : 'pending';
-
-      await updateDoc(doc(db, 'teachers', cleanId), {
-        status: newStatus,
-        isApproved: approve,
-        approvedAt: approve ? new Date().toISOString() : null,
-        approvedBy: 'admin',
-      }).catch(async () => {
-        await updateDoc(doc(db, 'teachers', teacher.uid), {
-          status: newStatus,
-          isApproved: approve,
-          approvedAt: approve ? new Date().toISOString() : null,
-          approvedBy: 'admin',
-        });
-      });
-
-      await approveTeacherUser(teacher.uid, approve).catch(() => {});
+      await approveTeacherUser(teacher.uid, approve, teacher.username);
 
       showToast(
         approve
@@ -222,7 +221,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
         approve ? 'success' : 'info'
       );
     } catch (err: any) {
-      showToast(err.message || 'Lỗi khi cập nhật trạng thái phê duyệt', 'error');
+      showToast(err?.message || 'Lỗi khi cập nhật trạng thái phê duyệt', 'error');
     } finally {
       setActionLoadingId(null);
     }
@@ -238,9 +237,13 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
 
     setActionLoadingId(resetTargetTeacher.uid);
     try {
-      await updateTeacherAccount(resetTargetTeacher.uid, {
-        newPassword: resetPasswordValue.trim(),
-      });
+      await updateTeacherAccount(
+        resetTargetTeacher.uid,
+        {
+          newPassword: resetPasswordValue.trim(),
+        },
+        resetTargetTeacher.username
+      );
       showToast(`Đã can thiệp đổi mật khẩu cho giáo viên "${resetTargetTeacher.fullName}" thành "${resetPasswordValue}" thành công!`);
       setResetTargetTeacher(null);
       setResetPasswordValue('123456');
@@ -261,12 +264,16 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
 
     setActionLoadingId(editTargetTeacher.uid);
     try {
-      await updateTeacherAccount(editTargetTeacher.uid, {
-        fullName: editFullName.trim(),
-        school: editSchool.trim() || 'Trường THPT',
-        subject: editSubject.trim() || 'Toán Học THPT',
-        email: editEmail.trim() || editTargetTeacher.email,
-      });
+      await updateTeacherAccount(
+        editTargetTeacher.uid,
+        {
+          fullName: editFullName.trim(),
+          school: editSchool.trim() || 'Trường THPT',
+          subject: editSubject.trim() || 'Toán Học THPT',
+          email: editEmail.trim() || editTargetTeacher.email,
+        },
+        editTargetTeacher.username
+      );
 
       setTeachers((prev) =>
         prev.map((t) =>
@@ -296,7 +303,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     if (!deleteTargetTeacher) return;
     setActionLoadingId(deleteTargetTeacher.uid);
     try {
-      await deleteTeacherAccount(deleteTargetTeacher.uid);
+      await deleteTeacherAccount(deleteTargetTeacher.uid, deleteTargetTeacher.username);
       setTeachers((prev) => prev.filter((t) => t.uid !== deleteTargetTeacher.uid && t.username !== deleteTargetTeacher.username));
       showToast(`Đã xóa vĩnh viễn tài khoản giáo viên "${deleteTargetTeacher.fullName}" khỏi hệ thống!`);
       setDeleteTargetTeacher(null);
@@ -316,7 +323,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
     }
 
     const cleanUsername = newUsername.trim().toLowerCase();
-    const exists = teachers.some((t) => t.username.toLowerCase() === cleanUsername);
+    const exists = teachers.some((t) => (t.username || '').toLowerCase() === cleanUsername);
     if (exists) {
       showToast(`Tên đăng nhập "${cleanUsername}" đã tồn tại trên hệ thống! Vui lòng chọn tên khác.`, 'error');
       return;
@@ -420,9 +427,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       if (studentClassFilter !== 'all' && s.className !== studentClassFilter) return false;
       if (studentSearch.trim()) {
         const q = studentSearch.trim().toLowerCase();
-        const matchName = s.fullName.toLowerCase().includes(q);
-        const matchSbd = s.sbd?.toLowerCase().includes(q);
-        const matchUser = s.username?.toLowerCase().includes(q);
+        const matchName = (s.fullName || '').toLowerCase().includes(q);
+        const matchSbd = (s.sbd || '').toLowerCase().includes(q);
+        const matchUser = (s.username || '').toLowerCase().includes(q);
         return matchName || matchSbd || matchUser;
       }
       return true;
@@ -444,9 +451,9 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
       if (examSearch.trim()) {
         const q = examSearch.trim().toLowerCase();
         return (
-          e.title.toLowerCase().includes(q) ||
-          e.examCode.toLowerCase().includes(q) ||
-          e.topic?.toLowerCase().includes(q)
+          (e.title || '').toLowerCase().includes(q) ||
+          (e.examCode || '').toLowerCase().includes(q) ||
+          (e.topic || '').toLowerCase().includes(q)
         );
       }
       return true;

@@ -32,7 +32,7 @@ import {
   deleteTeacherAccount,
   createTeacherAccountByAdmin
 } from '../services/firebase';
-import { collection, onSnapshot, doc, updateDoc, getDocs } from 'firebase/firestore';
+import { collection, onSnapshot, getDocs } from 'firebase/firestore';
 import { encodeSchoolName, encodeSubjectName } from '../services/schoolEncoder';
 
 interface AdminTeacherApprovalModalProps {
@@ -83,22 +83,23 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
     const unsubscribe = onSnapshot(
       collection(db, 'teachers'),
       (snapshot) => {
-        const firestoreList: AppUser[] = [];
+        const byUsername = new Map<string, AppUser>();
         snapshot.forEach((docSnap) => {
           const data = docSnap.data() as any;
           const id = docSnap.id;
+          const resolvedUsername = String(data.username || id || '').trim();
           const isAppr = data.status === 'active' || (data.status !== 'pending' && data.isApproved === true);
           const createdAtStr =
             typeof data.createdAt === 'number'
               ? new Date(data.createdAt).toISOString()
               : data.createdAt || new Date().toISOString();
 
-          firestoreList.push({
+          const teacherObj = {
             uid: id,
-            role: 'teacher',
-            fullName: data.fullName || data.name || id,
-            username: data.username || id,
-            email: data.email || (data.username?.includes('@') ? data.username : `${data.username || id}@edumath.edu.vn`),
+            role: data.role === 'admin' ? 'admin' : 'teacher',
+            fullName: data.fullName || data.name || resolvedUsername || id,
+            username: resolvedUsername,
+            email: data.email || (resolvedUsername.includes('@') ? resolvedUsername : `${resolvedUsername}@edumath.edu.vn`),
             school: data.school || data.schoolFullName || 'THPT Võ Thị Sáu',
             schoolCode: data.schoolCode || encodeSchoolName(data.school || 'THPT Võ Thị Sáu'),
             subject: data.subject || data.subjectFullName || 'Toán',
@@ -108,10 +109,25 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
             status: data.status || (isAppr ? 'active' : 'pending'),
             approvedAt: data.approvedAt,
             approvedBy: data.approvedBy,
-          } as any);
+          } as AppUser;
+
+          const dedupKey = resolvedUsername.toLowerCase().replace(/[^a-z0-9_]/g, '_') || id.toLowerCase();
+          const existing = byUsername.get(dedupKey);
+          if (!existing) {
+            byUsername.set(dedupKey, teacherObj);
+          } else {
+            const existingApproved = existing.isApproved === true;
+            const nextApproved = teacherObj.isApproved === true;
+            const preferNext =
+              (!existingApproved && nextApproved) ||
+              (existingApproved === nextApproved && existing.uid.startsWith('user_') && !teacherObj.uid.startsWith('user_'));
+            if (preferNext) {
+              byUsername.set(dedupKey, teacherObj);
+            }
+          }
         });
 
-        // Sắp xếp danh sách mới nhất lên đầu, giữ toàn vẹn từ Firestore
+        const firestoreList = Array.from(byUsername.values());
         firestoreList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
         setTeachers(firestoreList);
       },
@@ -131,25 +147,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
   const handleToggleApproval = async (teacher: AppUser, approve: boolean) => {
     setActionLoadingId(teacher.uid);
     try {
-      const cleanId = teacher.uid.trim().toLowerCase().replace(/[\s]/g, '');
-      const newStatus = approve ? 'active' : 'pending';
-
-      await updateDoc(doc(db, 'teachers', cleanId), {
-        status: newStatus,
-        isApproved: approve,
-        approvedAt: approve ? new Date().toISOString() : null,
-        approvedBy: 'admin',
-      }).catch(async () => {
-        await updateDoc(doc(db, 'teachers', teacher.uid), {
-          status: newStatus,
-          isApproved: approve,
-          approvedAt: approve ? new Date().toISOString() : null,
-          approvedBy: 'admin',
-        });
-      });
-
-      // Đồng bộ vào users collection
-      await approveTeacherUser(teacher.uid, approve).catch(() => {});
+      await approveTeacherUser(teacher.uid, approve, teacher.username);
 
       if (showToast) {
         showToast(
@@ -161,7 +159,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
       }
     } catch (e: any) {
       console.error('Approval note:', e);
-      if (showToast) showToast('Lỗi khi cập nhật trạng thái giáo viên.', 'error');
+      if (showToast) showToast(e?.message || 'Lỗi khi cập nhật trạng thái giáo viên.', 'error');
     } finally {
       setActionLoadingId(null);
     }
@@ -175,7 +173,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
     setActionLoadingId('bulk_approve');
     try {
       for (const t of pendingList) {
-        await approveTeacherUser(t.uid, true);
+        await approveTeacherUser(t.uid, true, t.username);
       }
       setTeachers((prev) =>
         prev.map((t) => (!t.isApproved ? { ...t, isApproved: true, approvedAt: new Date().toISOString() } : t))
@@ -224,16 +222,20 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
     if (!resetTargetTeacher || !resetPasswordValue.trim()) return;
 
     try {
-      await updateTeacherAccount(resetTargetTeacher.uid, {
-        newPassword: resetPasswordValue.trim(),
-      });
+      await updateTeacherAccount(
+        resetTargetTeacher.uid,
+        {
+          newPassword: resetPasswordValue.trim(),
+        },
+        resetTargetTeacher.username
+      );
       if (showToast) {
         showToast(`Đã đặt lại mật khẩu cho giáo viên ${resetTargetTeacher.fullName} thành: ${resetPasswordValue.trim()}`, 'success');
       }
       setResetTargetTeacher(null);
       setResetPasswordValue('123456');
-    } catch (e) {
-      if (showToast) showToast('Lỗi khi đặt lại mật khẩu.', 'error');
+    } catch (e: any) {
+      if (showToast) showToast(e?.message || 'Lỗi khi đặt lại mật khẩu.', 'error');
     }
   };
 
@@ -242,11 +244,15 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
     if (!editTargetTeacher || !editFullName.trim()) return;
 
     try {
-      await updateTeacherAccount(editTargetTeacher.uid, {
-        fullName: editFullName.trim(),
-        school: editSchool.trim(),
-        subject: editSubject.trim(),
-      });
+      await updateTeacherAccount(
+        editTargetTeacher.uid,
+        {
+          fullName: editFullName.trim(),
+          school: editSchool.trim(),
+          subject: editSubject.trim(),
+        },
+        editTargetTeacher.username
+      );
       setTeachers((prev) =>
         prev.map((t) =>
           t.uid === editTargetTeacher.uid
@@ -258,8 +264,8 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
         showToast(`Đã cập nhật thông tin giáo viên: ${editFullName.trim()}`, 'success');
       }
       setEditTargetTeacher(null);
-    } catch (e) {
-      if (showToast) showToast('Lỗi khi cập nhật thông tin giáo viên.', 'error');
+    } catch (e: any) {
+      if (showToast) showToast(e?.message || 'Lỗi khi cập nhật thông tin giáo viên.', 'error');
     }
   };
 
@@ -268,7 +274,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
     if (!deleteTargetTeacher) return;
 
     try {
-      await deleteTeacherAccount(deleteTargetTeacher.uid);
+      await deleteTeacherAccount(deleteTargetTeacher.uid, deleteTargetTeacher.username);
       setTeachers((prev) => prev.filter((t) => t.uid !== deleteTargetTeacher.uid));
       if (showToast) {
         showToast(`Đã xóa tài khoản giáo viên: ${deleteTargetTeacher.fullName}`, 'info');
@@ -289,12 +295,13 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
   };
 
   const filteredTeachers = teachers.filter((t) => {
+    const q = searchTerm.toLowerCase();
     const matchesSearch =
-      t.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      t.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (t.email && t.email.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (t.school && t.school.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (t.subject && t.subject.toLowerCase().includes(searchTerm.toLowerCase()));
+      (t.fullName || '').toLowerCase().includes(q) ||
+      (t.username || '').toLowerCase().includes(q) ||
+      (t.email || '').toLowerCase().includes(q) ||
+      (t.school || '').toLowerCase().includes(q) ||
+      (t.subject || '').toLowerCase().includes(q);
 
     if (!matchesSearch) return false;
     if (filterStatus === 'pending') return !t.isApproved;
@@ -426,22 +433,23 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
               onClick={async () => {
                 try {
                   const snap = await getDocs(collection(db, 'teachers'));
-                  const list: AppUser[] = [];
+                  const byUsername = new Map<string, AppUser>();
                   snap.forEach((docSnap) => {
                     const data = docSnap.data() as any;
                     const id = docSnap.id;
+                    const resolvedUsername = String(data.username || id || '').trim();
                     const isAppr = data.status === 'active' || (data.status !== 'pending' && data.isApproved === true);
                     const createdAtStr =
                       typeof data.createdAt === 'number'
                         ? new Date(data.createdAt).toISOString()
                         : data.createdAt || new Date().toISOString();
 
-                    list.push({
+                    const teacherObj = {
                       uid: id,
-                      role: 'teacher',
-                      fullName: data.fullName || data.name || id,
-                      username: data.username || id,
-                      email: data.email || (data.username?.includes('@') ? data.username : `${data.username || id}@edumath.edu.vn`),
+                      role: data.role === 'admin' ? 'admin' : 'teacher',
+                      fullName: data.fullName || data.name || resolvedUsername || id,
+                      username: resolvedUsername,
+                      email: data.email || (resolvedUsername.includes('@') ? resolvedUsername : `${resolvedUsername}@edumath.edu.vn`),
                       school: data.school || data.schoolFullName || 'THPT Võ Thị Sáu',
                       schoolCode: data.schoolCode || encodeSchoolName(data.school || 'THPT Võ Thị Sáu'),
                       subject: data.subject || data.subjectFullName || 'Toán',
@@ -451,8 +459,24 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
                       status: data.status || (isAppr ? 'active' : 'pending'),
                       approvedAt: data.approvedAt,
                       approvedBy: data.approvedBy,
-                    } as any);
+                    } as AppUser;
+
+                    const dedupKey = resolvedUsername.toLowerCase().replace(/[^a-z0-9_]/g, '_') || id.toLowerCase();
+                    const existing = byUsername.get(dedupKey);
+                    if (!existing) {
+                      byUsername.set(dedupKey, teacherObj);
+                    } else {
+                      const existingApproved = existing.isApproved === true;
+                      const nextApproved = teacherObj.isApproved === true;
+                      const preferNext =
+                        (!existingApproved && nextApproved) ||
+                        (existingApproved === nextApproved && existing.uid.startsWith('user_') && !teacherObj.uid.startsWith('user_'));
+                      if (preferNext) {
+                        byUsername.set(dedupKey, teacherObj);
+                      }
+                    }
                   });
+                  const list = Array.from(byUsername.values());
                   list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
                   setTeachers(list);
                   if (showToast) showToast('Đã làm mới danh sách giáo viên từ Firestore!', 'success');
@@ -519,7 +543,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
                         <td className="py-3 px-4 border-r border-slate-200">
                           <div className="font-black text-slate-900 text-sm flex items-center gap-1.5">
                             <span>{t.fullName}</span>
-                            {t.username.toLowerCase() === 'admin' && (
+                            {(t.username || '').toLowerCase() === 'admin' && (
                               <span className="px-1.5 py-0.2 rounded-full text-[9px] bg-rose-100 text-rose-800 border border-rose-300 font-bold">
                                 Admin
                               </span>
@@ -575,7 +599,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
                               <button
                                 type="button"
                                 onClick={() => handleToggleApproval(t, false)}
-                                disabled={isLoading || t.username.toLowerCase() === 'admin'}
+                                disabled={isLoading || (t.username || '').toLowerCase() === 'admin'}
                                 className="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[11px] transition-colors cursor-pointer border border-rose-200 flex items-center gap-1 disabled:opacity-40"
                                 title="Thu hồi quyền đăng nhập của giáo viên"
                               >
@@ -622,7 +646,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
                             </button>
 
                             {/* Nút Xóa */}
-                            {t.username.toLowerCase() !== 'admin' && (
+                            {(t.username || '').toLowerCase() !== 'admin' && (
                               <button
                                 type="button"
                                 onClick={() => setDeleteTargetTeacher(t)}
@@ -861,7 +885,7 @@ export const AdminTeacherApprovalModal: React.FC<AdminTeacherApprovalModalProps>
               <input
                 type="text"
                 value={editSchool}
-                onChange={(e) => setNewSchool(e.target.value)}
+                onChange={(e) => setEditSchool(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-medium text-slate-900 focus:outline-none"
               />
             </div>

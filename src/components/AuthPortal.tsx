@@ -27,9 +27,7 @@ import {
   loginStudentWithClassContext,
   getStoredClasses,
   subscribeClassGroupsFromFirestore,
-  db,
 } from '../services/firebase';
-import { doc, setDoc } from 'firebase/firestore';
 import {
   encodeSchoolName,
   encodeSubjectName,
@@ -298,37 +296,6 @@ export const AuthPortal: React.FC<AuthPortalProps> = ({ onAuthSuccess }) => {
 
     setIsLoading(true);
     try {
-      const teacherData = {
-        uid: cleanUsername,
-        role: 'teacher',
-        status: 'pending',
-        fullName: cleanName,
-        username: rawUsername,
-        cleanUsername,
-        email: rawUsername.includes('@') ? rawUsername : `${cleanUsername}@edumath.edu.vn`,
-        school: cleanSchool,
-        schoolCode: encodeSchoolName(cleanSchool),
-        subject: cleanSubject,
-        subjectCode: encodeSubjectName(cleanSubject),
-        isApproved: false,
-        passHash: cleanPassword,
-        createdAt: Date.now(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      // Bắt buộc dùng setDoc(doc(db, 'teachers', cleanUsername), { ...teacherData, role: 'teacher', status: 'pending', createdAt: Date.now() }, { merge: true })
-      await setDoc(
-        doc(db, 'teachers', cleanUsername),
-        {
-          ...teacherData,
-          role: 'teacher',
-          status: 'pending',
-          createdAt: Date.now(),
-        },
-        { merge: true }
-      );
-
-      // Đăng ký bổ sung qua AppUser service để lưu đồng bộ vào USERS_COLLECTION và local storage
       const user = await registerAppUser({
         role: 'teacher',
         fullName: cleanName,

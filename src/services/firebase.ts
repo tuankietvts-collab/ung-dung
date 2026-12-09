@@ -1075,6 +1075,37 @@ export async function purgeDuplicateAndDeletedClassesFromFirestore(): Promise<nu
 const TEACHERS_COLLECTION = 'teachers';
 const USERS_COLLECTION = 'users';
 
+function canonicalAccountKey(raw?: string): string {
+  return (raw || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
+}
+
+function normalizeEmailOrUser(raw?: string): string {
+  return (raw || '').trim().toLowerCase().replace(/\s+/g, '');
+}
+
+function doesRecordMatchKeys(docId: string, data: any, keys: Set<string>): boolean {
+  const candidates = [
+    docId,
+    data?.uid,
+    data?.username,
+    data?.cleanUsername,
+    data?.email,
+    canonicalAccountKey(docId),
+    canonicalAccountKey(data?.uid),
+    canonicalAccountKey(data?.username),
+    canonicalAccountKey(data?.cleanUsername),
+  ]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .map((v) => v.trim().toLowerCase());
+
+  for (const c of candidates) {
+    if (keys.has(c) || keys.has(canonicalAccountKey(c)) || keys.has(`user_${canonicalAccountKey(c)}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function getStoredRegisteredUsers(): Array<{
   username: string;
   pass: string;
@@ -1082,7 +1113,37 @@ export function getStoredRegisteredUsers(): Array<{
 }> {
   try {
     const raw = localStorage.getItem(REGISTERED_USERS_KEY);
-    return raw ? JSON.parse(raw) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item === 'object' && (item.username || item.user?.username || item.user?.email))
+      .map((item) => {
+        const safeUser: AppUser = item.user && typeof item.user === 'object'
+          ? {
+              ...item.user,
+              uid: item.user.uid || item.username || 'unknown',
+              username: item.user.username || item.username || (typeof item.user.email === 'string' ? item.user.email.split('@')[0] : ''),
+              fullName: item.user.fullName || item.user.username || item.username || 'Người dùng',
+              role: item.user.role || 'teacher',
+              school: item.user.school || 'THPT Võ Thị Sáu',
+              createdAt: item.user.createdAt || new Date().toISOString(),
+            }
+          : {
+              uid: String(item.username || 'unknown'),
+              role: 'teacher',
+              fullName: String(item.username || 'Giáo viên'),
+              username: String(item.username || ''),
+              school: 'THPT Võ Thị Sáu',
+              createdAt: new Date().toISOString(),
+              isApproved: true,
+            };
+        return {
+          username: String(item.username || safeUser.username || '').trim(),
+          pass: String(item.pass || '123456'),
+          user: safeUser,
+        };
+      });
   } catch {
     return [];
   }
@@ -1090,8 +1151,12 @@ export function getStoredRegisteredUsers(): Array<{
 
 export function saveRegisteredUserLocally(username: string, pass: string, user: AppUser) {
   try {
-    const users = getStoredRegisteredUsers().filter(u => u.username.toLowerCase() !== username.toLowerCase());
-    users.push({ username, pass, user });
+    const targetLower = (username || user?.username || '').trim().toLowerCase();
+    if (!targetLower) return;
+    const users = getStoredRegisteredUsers().filter(
+      (u) => (u.username || '').toLowerCase() !== targetLower && (u.user?.username || '').toLowerCase() !== targetLower
+    );
+    users.push({ username: username || user.username, pass, user });
     localStorage.setItem(REGISTERED_USERS_KEY, JSON.stringify(users));
   } catch (e) {
     console.error('Error saving local user:', e);
@@ -1108,23 +1173,23 @@ export function saveRegisteredUsersListLocally(users: Array<{ username: string; 
 
 export function getRegisteredTeachers(): AppUser[] {
   const local = getStoredRegisteredUsers().map((u) => u.user);
-  return local.filter((u) => u.role === 'teacher');
+  return local.filter((u) => u && u.role === 'teacher');
 }
 
 /**
  * Đồng bộ lưu tài khoản người dùng vào Firestore với Document ID chuẩn hóa (ví dụ: user_[username])
  */
 export async function saveUserToFirestore(username: string, pass: string, user: AppUser): Promise<void> {
-  const cleanUsername = username.trim().toLowerCase().replace(/[^a-zA-Z0-9_]/g, '_');
-  const userDocId = `user_${cleanUsername}`;
+  const cleanCanonical = canonicalAccountKey(username);
+  const userDocId = `user_${cleanCanonical}`;
   saveRegisteredUserLocally(username, pass, { ...user, uid: user.uid || userDocId });
 
   try {
     const userDocRef = doc(db, USERS_COLLECTION, userDocId);
     await setDoc(userDocRef, { ...user, uid: userDocId, passHash: pass, updatedAt: new Date().toISOString() }, { merge: true });
     if (user.role === 'teacher') {
-      const teacherDocRef = doc(db, TEACHERS_COLLECTION, userDocId);
-      await setDoc(teacherDocRef, { ...user, uid: userDocId, passHash: pass, updatedAt: new Date().toISOString() }, { merge: true });
+      const teacherDocRef = doc(db, TEACHERS_COLLECTION, cleanCanonical);
+      await setDoc(teacherDocRef, { ...user, uid: cleanCanonical, passHash: pass, updatedAt: new Date().toISOString() }, { merge: true });
     }
   } catch (err) {
     console.warn('saveUserToFirestore warning:', err);
@@ -1133,7 +1198,6 @@ export async function saveUserToFirestore(username: string, pass: string, user: 
 
 /**
  * Lắng nghe danh sách tài khoản thời gian thực từ Firestore USERS_COLLECTION (onSnapshot)
- * Giúp khi đăng ký trên máy tính thì điện thoại mở lên thấy và đăng nhập ngay lập tức!
  */
 export function subscribeUsersFromFirestore(
   onUsers?: (users: Array<{ username: string; pass: string; user: AppUser }>) => void,
@@ -1146,20 +1210,30 @@ export function subscribeUsersFromFirestore(
       const users: Array<{ username: string; pass: string; user: AppUser }> = [];
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as any;
-        if (data && (data.username || data.email)) {
-          const uName = (data.username || '').toLowerCase();
+        if (data && (data.username || data.email || docSnap.id)) {
+          const resolvedUsername = String(
+            data.username ||
+            (typeof data.email === 'string' && data.email.includes('@') ? data.email.split('@')[0] : data.email) ||
+            docSnap.id ||
+            ''
+          ).trim();
+          const uName = resolvedUsername.toLowerCase();
+          const isAppr =
+            data.role === 'teacher'
+              ? data.status === 'active' || (data.status !== 'pending' && data.isApproved === true)
+              : data.isApproved ?? true;
           const userObj: AppUser = {
             uid: data.uid || docSnap.id,
             role: data.role || 'teacher',
-            fullName: data.fullName || data.username,
-            username: data.username,
+            fullName: data.fullName || resolvedUsername,
+            username: resolvedUsername,
             email: data.email,
             school: data.school,
             className: data.className,
             subject: data.subject,
             sbd: data.sbd,
             createdAt: data.createdAt,
-            isApproved: data.isApproved ?? true,
+            isApproved: isAppr,
             approvedAt: data.approvedAt,
             approvedBy: data.approvedBy,
           };
@@ -1183,10 +1257,9 @@ export function subscribeUsersFromFirestore(
   return unsubscribe;
 }
 
-
 /**
  * Lắng nghe danh sách giáo viên thời gian thực từ Cloud Firestore (onSnapshot)
- * Tuyệt đối không lấy localStorage đè làm mất danh sách từ Firestore.
+ * Tự động khử trùng lặp theo username nếu trước đó có cả doc user_... và doc thường.
  */
 export function subscribeTeachersFromFirestore(
   onTeachers: (teachers: AppUser[]) => void,
@@ -1196,10 +1269,11 @@ export function subscribeTeachersFromFirestore(
   const unsubscribe = onSnapshot(
     colRef,
     (snapshot) => {
-      const firestoreList: AppUser[] = [];
+      const byUsername = new Map<string, AppUser>();
       snapshot.forEach((docSnap) => {
         const data = docSnap.data() as any;
         const id = docSnap.id;
+        const resolvedUsername = String(data.username || id).trim();
         const isAppr = data.status === 'active' || (data.status !== 'pending' && data.isApproved === true);
         const createdAtStr =
           typeof data.createdAt === 'number'
@@ -1208,10 +1282,10 @@ export function subscribeTeachersFromFirestore(
 
         const teacherObj: AppUser = {
           uid: id,
-          role: 'teacher',
-          fullName: data.fullName || data.name || id,
-          username: data.username || id,
-          email: data.email || (data.username?.includes('@') ? data.username : `${data.username || id}@edumath.edu.vn`),
+          role: data.role === 'admin' ? 'admin' : 'teacher',
+          fullName: data.fullName || data.name || resolvedUsername,
+          username: resolvedUsername,
+          email: data.email || (resolvedUsername.includes('@') ? resolvedUsername : `${resolvedUsername}@edumath.edu.vn`),
           school: data.school || data.schoolFullName || 'THPT Võ Thị Sáu',
           schoolCode: data.schoolCode || encodeSchoolName(data.school || 'THPT Võ Thị Sáu'),
           subject: data.subject || data.subjectFullName || 'Toán',
@@ -1222,10 +1296,25 @@ export function subscribeTeachersFromFirestore(
           approvedBy: data.approvedBy,
         };
         (teacherObj as any).status = data.status || (isAppr ? 'active' : 'pending');
-        firestoreList.push(teacherObj);
+
+        const dedupKey = canonicalAccountKey(resolvedUsername) || id.toLowerCase();
+        const existing = byUsername.get(dedupKey);
+        if (!existing) {
+          byUsername.set(dedupKey, teacherObj);
+        } else {
+          // Prefer approved/active doc and non-prefixed canonical doc ID
+          const existingApproved = existing.isApproved === true;
+          const nextApproved = teacherObj.isApproved === true;
+          const preferNext =
+            (!existingApproved && nextApproved) ||
+            (existingApproved === nextApproved && existing.uid.startsWith('user_') && !teacherObj.uid.startsWith('user_'));
+          if (preferNext) {
+            byUsername.set(dedupKey, teacherObj);
+          }
+        }
       });
 
-      // Sắp xếp danh sách mới nhất lên đầu, giữ toàn vẹn dữ liệu từ Firestore
+      const firestoreList = Array.from(byUsername.values());
       firestoreList.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
       onTeachers(firestoreList);
     },
@@ -1239,14 +1328,41 @@ export function subscribeTeachersFromFirestore(
   return unsubscribe;
 }
 
-export async function approveTeacherUser(teacherUid: string, approve: boolean = true): Promise<void> {
-  const cleanId = teacherUid.trim().toLowerCase().replace(/[\s]/g, '');
+export async function approveTeacherUser(
+  teacherUid: string,
+  approve: boolean = true,
+  teacherUsername?: string
+): Promise<void> {
+  const safeUid = (teacherUid || '').trim();
+  const safeUsername = (teacherUsername || '').trim();
+  const cleanId = safeUid.toLowerCase().replace(/\s+/g, '');
+  const strippedUid = cleanId.replace(/^user_/, '');
+  const canonicalFromUid = canonicalAccountKey(strippedUid);
+  const canonicalFromUser = canonicalAccountKey(safeUsername);
+
+  const matchKeys = new Set<string>(
+    [
+      safeUid.toLowerCase(),
+      cleanId,
+      strippedUid,
+      canonicalFromUid,
+      safeUsername.toLowerCase(),
+      canonicalFromUser,
+      canonicalFromUid ? `user_${canonicalFromUid}` : '',
+      canonicalFromUser ? `user_${canonicalFromUser}` : '',
+    ].filter(Boolean)
+  );
+
   const status = approve ? 'active' : 'pending';
   const approvedAt = approve ? new Date().toISOString() : null;
 
+  // 1. Update local cache safely
   const users = getStoredRegisteredUsers();
   const updated = users.map((u) => {
-    if (u.user.uid === teacherUid || u.user.username.toLowerCase() === cleanId) {
+    const uUid = (u.user?.uid || '').toLowerCase();
+    const uName = (u.user?.username || u.username || '').toLowerCase();
+    const uCanon = canonicalAccountKey(uName);
+    if (matchKeys.has(uUid) || matchKeys.has(uName) || (uCanon && matchKeys.has(uCanon))) {
       return {
         ...u,
         user: {
@@ -1262,41 +1378,56 @@ export async function approveTeacherUser(teacherUid: string, approve: boolean = 
   });
   saveRegisteredUsersListLocally(updated);
 
-  try {
-    // 1. Khi Admin bấm Duyệt, cập nhật updateDoc(doc(db, 'teachers', id), { status: 'active' })
-    const teacherDocRef = doc(db, TEACHERS_COLLECTION, cleanId);
-    await updateDoc(teacherDocRef, {
-      status,
-      isApproved: approve,
-      approvedAt,
-      approvedBy: 'admin',
-    }).catch(async () => {
-      // Fallback nếu document được tạo bằng setDoc trước đó
-      await setDoc(teacherDocRef, {
-        status,
-        isApproved: approve,
-        approvedAt,
-        approvedBy: 'admin',
-      }, { merge: true });
-    });
+  const approvalPatch = {
+    status,
+    isApproved: approve,
+    approvedAt,
+    approvedBy: 'admin',
+    updatedAt: new Date().toISOString(),
+  };
 
-    // Đồng bộ cả bản ghi có tiền tố user_ nếu có
-    if (!cleanId.startsWith('user_')) {
-      const legacyDocRef = doc(db, TEACHERS_COLLECTION, `user_${cleanId}`);
-      await updateDoc(legacyDocRef, {
-        status,
-        isApproved: approve,
-        approvedAt,
-        approvedBy: 'admin',
-      }).catch(() => {});
+  // 2. Sync ALL matching docs in BOTH 'teachers' and 'users' collections
+  try {
+    const directTeacherIds = Array.from(
+      new Set([safeUid, cleanId, canonicalFromUid, canonicalFromUser].filter(Boolean))
+    );
+    for (const id of directTeacherIds) {
+      await setDoc(doc(db, TEACHERS_COLLECTION, id), approvalPatch, { merge: true }).catch(() => {});
     }
 
-    // 2. Cập nhật USERS_COLLECTION để giáo viên đăng nhập tức thì
-    const userDocRef = doc(db, USERS_COLLECTION, `user_${cleanId}`);
-    await setDoc(userDocRef, { isApproved: approve, status, approvedAt, approvedBy: 'admin' }, { merge: true });
+    const directUserIds = Array.from(
+      new Set(
+        [
+          safeUid,
+          canonicalFromUid ? `user_${canonicalFromUid}` : '',
+          canonicalFromUser ? `user_${canonicalFromUser}` : '',
+          canonicalFromUid,
+          canonicalFromUser,
+        ].filter(Boolean)
+      )
+    );
+    for (const id of directUserIds) {
+      await setDoc(doc(db, USERS_COLLECTION, id), approvalPatch, { merge: true }).catch(() => {});
+    }
 
-    const rawUserRef = doc(db, USERS_COLLECTION, cleanId);
-    await setDoc(rawUserRef, { isApproved: approve, status, approvedAt, approvedBy: 'admin' }, { merge: true });
+    // Also scan & sync any legacy / mismatched ID docs (e.g. teacher_..._123 or user_... or dotted emails)
+    const [teacherSnap, userSnap] = await Promise.all([
+      getDocs(collection(db, TEACHERS_COLLECTION)),
+      getDocs(collection(db, USERS_COLLECTION)),
+    ]);
+
+    const writePromises: Promise<any>[] = [];
+    teacherSnap.forEach((d) => {
+      if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+        writePromises.push(setDoc(d.ref, approvalPatch, { merge: true }).catch(() => {}));
+      }
+    });
+    userSnap.forEach((d) => {
+      if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+        writePromises.push(setDoc(d.ref, approvalPatch, { merge: true }).catch(() => {}));
+      }
+    });
+    await Promise.allSettled(writePromises);
   } catch (e) {
     console.warn('Teacher approval Firestore sync note:', e);
   }
@@ -1307,11 +1438,36 @@ export async function approveTeacherUser(teacherUid: string, approve: boolean = 
  */
 export async function updateTeacherAccount(
   teacherUid: string,
-  updates: Partial<AppUser> & { newPassword?: string }
+  updates: Partial<AppUser> & { newPassword?: string },
+  teacherUsername?: string
 ): Promise<void> {
+  const safeUid = (teacherUid || '').trim();
+  const safeUsername = (teacherUsername || updates.username || '').trim();
+  const cleanId = safeUid.toLowerCase().replace(/\s+/g, '');
+  const strippedUid = cleanId.replace(/^user_/, '');
+  const canonicalFromUid = canonicalAccountKey(strippedUid);
+  const canonicalFromUser = canonicalAccountKey(safeUsername);
+
+  const matchKeys = new Set<string>(
+    [
+      safeUid.toLowerCase(),
+      cleanId,
+      strippedUid,
+      canonicalFromUid,
+      safeUsername.toLowerCase(),
+      canonicalFromUser,
+      canonicalFromUid ? `user_${canonicalFromUid}` : '',
+      canonicalFromUser ? `user_${canonicalFromUser}` : '',
+    ].filter(Boolean)
+  );
+
+  // 1. Update local storage safely without ever crashing on missing username
   const users = getStoredRegisteredUsers();
   const updated = users.map((u) => {
-    if (u.user.uid === teacherUid || u.user.username.toLowerCase() === teacherUid.toLowerCase()) {
+    const uUid = (u.user?.uid || '').toLowerCase();
+    const uName = (u.user?.username || u.username || '').toLowerCase();
+    const uCanon = canonicalAccountKey(uName);
+    if (matchKeys.has(uUid) || matchKeys.has(uName) || (uCanon && matchKeys.has(uCanon))) {
       return {
         ...u,
         pass: updates.newPassword ? updates.newPassword.trim() : u.pass,
@@ -1325,18 +1481,55 @@ export async function updateTeacherAccount(
   });
   saveRegisteredUsersListLocally(updated);
 
-  try {
-    const patch: any = { ...updates, updatedAt: new Date().toISOString() };
-    if (updates.newPassword) {
-      patch.passHash = updates.newPassword.trim();
+  // 2. Sync updates & passHash across ALL matching docs in BOTH 'teachers' and 'users'
+  const patch: any = { updatedAt: new Date().toISOString() };
+  Object.entries(updates).forEach(([k, v]) => {
+    if (k !== 'newPassword' && v !== undefined) {
+      patch[k] = v;
     }
-    delete patch.newPassword;
+  });
+  if (updates.newPassword) {
+    patch.passHash = updates.newPassword.trim();
+  }
 
-    const teacherDocRef = doc(db, TEACHERS_COLLECTION, teacherUid);
-    await setDoc(teacherDocRef, patch, { merge: true });
+  const directTeacherIds = Array.from(
+    new Set([safeUid, cleanId, canonicalFromUid, canonicalFromUser].filter(Boolean))
+  );
+  for (const id of directTeacherIds) {
+    await setDoc(doc(db, TEACHERS_COLLECTION, id), patch, { merge: true }).catch(() => {});
+  }
 
-    const userDocRef = doc(db, USERS_COLLECTION, teacherUid);
-    await setDoc(userDocRef, patch, { merge: true });
+  const directUserIds = Array.from(
+    new Set(
+      [
+        safeUid,
+        canonicalFromUid ? `user_${canonicalFromUid}` : '',
+        canonicalFromUser ? `user_${canonicalFromUser}` : '',
+      ].filter(Boolean)
+    )
+  );
+  for (const id of directUserIds) {
+    await setDoc(doc(db, USERS_COLLECTION, id), patch, { merge: true }).catch(() => {});
+  }
+
+  try {
+    const [teacherSnap, userSnap] = await Promise.all([
+      getDocs(collection(db, TEACHERS_COLLECTION)),
+      getDocs(collection(db, USERS_COLLECTION)),
+    ]);
+
+    const writePromises: Promise<any>[] = [];
+    teacherSnap.forEach((d) => {
+      if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+        writePromises.push(setDoc(d.ref, patch, { merge: true }).catch(() => {}));
+      }
+    });
+    userSnap.forEach((d) => {
+      if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+        writePromises.push(setDoc(d.ref, patch, { merge: true }).catch(() => {}));
+      }
+    });
+    await Promise.allSettled(writePromises);
   } catch (e) {
     console.warn('Teacher update note:', e);
   }
@@ -1345,17 +1538,57 @@ export async function updateTeacherAccount(
 /**
  * Xóa vĩnh viễn tài khoản giáo viên khỏi hệ thống
  */
-export async function deleteTeacherAccount(teacherUid: string): Promise<void> {
-  const users = getStoredRegisteredUsers().filter(
-    (u) => u.user.uid !== teacherUid && u.user.username.toLowerCase() !== teacherUid.toLowerCase()
+export async function deleteTeacherAccount(teacherUid: string, teacherUsername?: string): Promise<void> {
+  const safeUid = (teacherUid || '').trim();
+  const safeUsername = (teacherUsername || '').trim();
+  const cleanId = safeUid.toLowerCase().replace(/\s+/g, '');
+  const strippedUid = cleanId.replace(/^user_/, '');
+  const canonicalFromUid = canonicalAccountKey(strippedUid);
+  const canonicalFromUser = canonicalAccountKey(safeUsername);
+
+  const matchKeys = new Set<string>(
+    [
+      safeUid.toLowerCase(),
+      cleanId,
+      strippedUid,
+      canonicalFromUid,
+      safeUsername.toLowerCase(),
+      canonicalFromUser,
+      canonicalFromUid ? `user_${canonicalFromUid}` : '',
+      canonicalFromUser ? `user_${canonicalFromUser}` : '',
+    ].filter(Boolean)
   );
+
+  const users = getStoredRegisteredUsers().filter((u) => {
+    const uUid = (u.user?.uid || '').toLowerCase();
+    const uName = (u.user?.username || u.username || '').toLowerCase();
+    const uCanon = canonicalAccountKey(uName);
+    return !matchKeys.has(uUid) && !matchKeys.has(uName) && !(uCanon && matchKeys.has(uCanon));
+  });
   saveRegisteredUsersListLocally(users);
 
   try {
-    const teacherDocRef = doc(db, TEACHERS_COLLECTION, teacherUid);
-    await deleteDoc(teacherDocRef);
-    const userDocRef = doc(db, USERS_COLLECTION, teacherUid);
-    await deleteDoc(userDocRef);
+    const [teacherSnap, userSnap] = await Promise.all([
+      getDocs(collection(db, TEACHERS_COLLECTION)),
+      getDocs(collection(db, USERS_COLLECTION)),
+    ]);
+
+    const deletePromises: Promise<any>[] = [];
+    if (safeUid) {
+      deletePromises.push(deleteDoc(doc(db, TEACHERS_COLLECTION, safeUid)).catch(() => {}));
+      deletePromises.push(deleteDoc(doc(db, USERS_COLLECTION, safeUid)).catch(() => {}));
+    }
+    teacherSnap.forEach((d) => {
+      if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+        deletePromises.push(deleteDoc(d.ref).catch(() => {}));
+      }
+    });
+    userSnap.forEach((d) => {
+      if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+        deletePromises.push(deleteDoc(d.ref).catch(() => {}));
+      }
+    });
+    await Promise.allSettled(deletePromises);
   } catch (e) {
     console.warn('Teacher delete note:', e);
   }
@@ -1374,7 +1607,11 @@ export async function createTeacherAccountByAdmin(params: {
   const cleanUsername = params.username.trim();
   const cleanPass = params.password.trim();
   const cleanName = params.fullName.trim();
-  const uid = `teacher_${cleanUsername.replace(/[^a-zA-Z0-9_]/g, '_')}_${Date.now()}`;
+  const cleanCanonical = canonicalAccountKey(cleanUsername);
+  const uid = cleanCanonical || `teacher_${Date.now()}`;
+  const userDocId = `user_${cleanCanonical}`;
+  const schoolFull = params.school || 'THPT Võ Thị Sáu';
+  const subjectFull = params.subject || 'Toán';
 
   const newUser: AppUser = {
     uid,
@@ -1382,8 +1619,10 @@ export async function createTeacherAccountByAdmin(params: {
     fullName: cleanName,
     username: cleanUsername,
     email: cleanUsername.includes('@') ? cleanUsername : `${cleanUsername}@edumath.edu.vn`,
-    school: params.school || 'Trường THPT',
-    subject: params.subject || 'Toán Học THPT',
+    school: schoolFull,
+    schoolCode: encodeSchoolName(schoolFull),
+    subject: subjectFull,
+    subjectCode: encodeSubjectName(subjectFull),
     createdAt: new Date().toISOString(),
     isApproved: true,
     approvedAt: new Date().toISOString(),
@@ -1392,14 +1631,19 @@ export async function createTeacherAccountByAdmin(params: {
 
   saveRegisteredUserLocally(cleanUsername, cleanPass, newUser);
 
-  try {
-    const teacherDocRef = doc(db, TEACHERS_COLLECTION, uid);
-    await setDoc(teacherDocRef, { ...newUser, passHash: cleanPass }, { merge: true });
-    const userDocRef = doc(db, USERS_COLLECTION, uid);
-    await setDoc(userDocRef, { ...newUser, passHash: cleanPass }, { merge: true });
-  } catch (e) {
-    console.warn('Admin create teacher Firestore note:', e);
-  }
+  const payload = {
+    ...newUser,
+    cleanUsername: normalizeEmailOrUser(cleanUsername),
+    status: 'active',
+    isApproved: true,
+    passHash: cleanPass,
+    updatedAt: new Date().toISOString(),
+  };
+
+  await Promise.all([
+    setDoc(doc(db, TEACHERS_COLLECTION, uid), payload, { merge: true }),
+    setDoc(doc(db, USERS_COLLECTION, userDocId), { ...payload, uid: userDocId }, { merge: true }),
+  ]);
 
   return newUser;
 }
@@ -1420,28 +1664,42 @@ export async function registerAppUser(params: {
   const cleanUsername = params.username.trim();
   const cleanPass = params.password.trim();
   const cleanName = params.fullName.trim();
+  const cleanNormalized = normalizeEmailOrUser(cleanUsername);
+  const cleanUserLower = canonicalAccountKey(cleanUsername);
+  const userDocId = `user_${cleanUserLower}`;
 
-  // Check if username is already taken locally
+  // Check if username already exists on Firestore (authoritative) or active local record
+  try {
+    const [uSnap, tSnap] = await Promise.all([
+      getDoc(doc(db, USERS_COLLECTION, userDocId)),
+      getDoc(doc(db, TEACHERS_COLLECTION, cleanUserLower)),
+    ]);
+    if (uSnap.exists() || tSnap.exists()) {
+      throw new Error(`Tên đăng nhập "${cleanUsername}" đã tồn tại trên hệ thống. Vui lòng chọn tên đăng nhập khác!`);
+    }
+  } catch (checkErr: any) {
+    if (checkErr?.message?.includes('đã tồn tại')) throw checkErr;
+  }
+
   const existingLocal = getStoredRegisteredUsers().find(
-    (u) => u.username.toLowerCase() === cleanUsername.toLowerCase()
+    (u) =>
+      (u.username || '').toLowerCase() === cleanNormalized ||
+      (u.user?.username || '').toLowerCase() === cleanNormalized
   );
-  if (existingLocal) {
+  if (existingLocal && existingLocal.user?.role === params.role) {
     throw new Error(`Tên đăng nhập "${cleanUsername}" đã được sử dụng. Vui lòng chọn tên đăng nhập khác!`);
   }
 
-  const cleanUserLower = cleanUsername.toLowerCase().replace(/[^a-zA-Z0-9_]/g, '_');
-  const userDocId = `user_${cleanUserLower}`;
-  const isApproved = params.role === 'admin' || params.role === 'student' || cleanUsername.toLowerCase() === 'admin';
-
+  const isApproved = params.role === 'admin' || params.role === 'student' || cleanNormalized === 'admin';
   const schoolFullName = params.school?.trim() || 'THPT Võ Thị Sáu';
-  const subjectFullName = params.subject?.trim() || (params.role === 'teacher' ? 'Toán' : 'Toán');
+  const subjectFullName = params.subject?.trim() || 'Toán';
 
   const newUser: AppUser = {
-    uid: userDocId,
+    uid: params.role === 'teacher' ? cleanUserLower : userDocId,
     role: params.role,
     fullName: cleanName,
     username: cleanUsername,
-    email: cleanUsername.includes('@') ? cleanUsername : `${cleanUsername}@edumath.edu.vn`,
+    email: cleanUsername.includes('@') ? cleanUsername : `${cleanNormalized}@edumath.edu.vn`,
     school: schoolFullName,
     schoolCode: encodeSchoolName(schoolFullName),
     className: params.className || '',
@@ -1459,48 +1717,29 @@ export async function registerAppUser(params: {
     setStoredUser(newUser);
   }
 
-  // 2. Save to Firestore with fixed Document ID and merge: true
-  try {
-    const userDocRef = doc(db, USERS_COLLECTION, userDocId);
-    await setDoc(userDocRef, { ...newUser, passHash: cleanPass, updatedAt: new Date().toISOString() }, { merge: true });
+  // 2. Save cleanly to Firestore (single canonical doc in users & teachers)
+  const nowIso = new Date().toISOString();
+  const baseDoc = {
+    ...newUser,
+    cleanUsername: cleanNormalized,
+    status: isApproved ? 'active' : 'pending',
+    isApproved,
+    passHash: cleanPass,
+    updatedAt: nowIso,
+  };
 
-    if (params.role === 'teacher') {
-      const cleanTeacherId = cleanUsername.toLowerCase().replace(/[\s]/g, '');
-      const teacherDocRef = doc(db, TEACHERS_COLLECTION, cleanTeacherId);
-      await setDoc(
-        teacherDocRef,
-        {
-          ...newUser,
-          uid: cleanTeacherId,
-          role: 'teacher',
-          status: 'pending',
-          isApproved: false,
-          passHash: cleanPass,
-          createdAt: Date.now(),
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+  await setDoc(doc(db, USERS_COLLECTION, userDocId), { ...baseDoc, uid: userDocId }, { merge: true });
 
-      // Also save with userDocId for backwards compatibility
-      const legacyDocRef = doc(db, TEACHERS_COLLECTION, userDocId);
-      await setDoc(
-        legacyDocRef,
-        {
-          ...newUser,
-          uid: cleanTeacherId,
-          role: 'teacher',
-          status: 'pending',
-          isApproved: false,
-          passHash: cleanPass,
-          createdAt: Date.now(),
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    }
-  } catch (err) {
-    console.warn('Firestore user registration save note:', err);
+  if (params.role === 'teacher') {
+    await setDoc(
+      doc(db, TEACHERS_COLLECTION, cleanUserLower),
+      {
+        ...baseDoc,
+        uid: cleanUserLower,
+        createdAt: Date.now(),
+      },
+      { merge: true }
+    );
   }
 
   return newUser;
@@ -1920,12 +2159,15 @@ export async function loginStudentWithClassContext(params: {
 
 /**
  * Login user (Admin, Teacher, or Student)
+ * Checks BOTH USERS_COLLECTION and TEACHERS_COLLECTION authoritatively so Admin approvals
+ * and Admin password resets work immediately across all devices and legacy IDs.
  */
 export async function loginAppUser(usernameOrEmail: string, pass: string): Promise<AppUser> {
-  const clean = usernameOrEmail.trim().toLowerCase();
+  const clean = normalizeEmailOrUser(usernameOrEmail);
   const cleanNormalized = clean.replace(/[-\s]/g, '_');
+  const cleanCanonical = canonicalAccountKey(usernameOrEmail);
   const cleanPass = pass.trim();
-  const standardizedUserDocId = `user_${clean.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+  const standardizedUserDocId = `user_${cleanCanonical}`;
 
   // 1. Admin login credentials (Tài khoản: admin, Mật khẩu: 123456)
   if ((clean === 'admin' || clean === 'admin@edumath.edu.vn') && cleanPass === '123456') {
@@ -1947,61 +2189,156 @@ export async function loginAppUser(usernameOrEmail: string, pass: string): Promi
     return adminUser;
   }
 
-  // 2. Query Firestore USERS_COLLECTION directly with fixed Document ID
+  // 2. Query Firestore BOTH 'users' and 'teachers' directly, and fallback to scanning if needed
+  const matchKeys = new Set<string>(
+    [clean, cleanNormalized, cleanCanonical, standardizedUserDocId].filter(Boolean)
+  );
+  const matchedDocs: Array<{ source: 'teachers' | 'users'; id: string; data: any }> = [];
+
   try {
-    const userDocRef = doc(db, USERS_COLLECTION, standardizedUserDocId);
-    let snap = await getDoc(userDocRef);
-    if (!snap.exists()) {
-      snap = await getDoc(doc(db, USERS_COLLECTION, clean));
+    const directReads = await Promise.all([
+      getDoc(doc(db, USERS_COLLECTION, standardizedUserDocId)).catch(() => null),
+      getDoc(doc(db, USERS_COLLECTION, clean)).catch(() => null),
+      getDoc(doc(db, TEACHERS_COLLECTION, cleanCanonical)).catch(() => null),
+      getDoc(doc(db, TEACHERS_COLLECTION, clean)).catch(() => null),
+      getDoc(doc(db, TEACHERS_COLLECTION, standardizedUserDocId)).catch(() => null),
+    ]);
+
+    const seenKeys = new Set<string>();
+    const addSnap = (source: 'teachers' | 'users', snap: any) => {
+      if (snap && snap.exists()) {
+        const key = `${source}/${snap.id}`;
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          matchedDocs.push({ source, id: snap.id, data: snap.data() });
+        }
+      }
+    };
+    addSnap('users', directReads[0]);
+    addSnap('users', directReads[1]);
+    addSnap('teachers', directReads[2]);
+    addSnap('teachers', directReads[3]);
+    addSnap('teachers', directReads[4]);
+
+    // Also scan collections if no docs found OR to reconcile mismatched/legacy teacher docs (e.g. teacher_..._123, user_... vs raw id)
+    const needsFullScan =
+      matchedDocs.length === 0 ||
+      !matchedDocs.some((d) => d.source === 'teachers');
+    if (needsFullScan) {
+      const [teacherSnap, userSnap] = await Promise.all([
+        getDocs(collection(db, TEACHERS_COLLECTION)).catch(() => null),
+        getDocs(collection(db, USERS_COLLECTION)).catch(() => null),
+      ]);
+      teacherSnap?.forEach((d) => {
+        if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+          addSnap('teachers', d);
+        }
+      });
+      userSnap?.forEach((d) => {
+        if (doesRecordMatchKeys(d.id, d.data(), matchKeys)) {
+          addSnap('users', d);
+        }
+      });
     }
-    if (snap.exists()) {
-      const userData = snap.data() as any;
-      if (userData.passHash && userData.passHash !== cleanPass) {
+
+    if (matchedDocs.length > 0) {
+      // Pick the richest/latest profile data
+      const sorted = [...matchedDocs].sort((a, b) => {
+        const tsA = Date.parse(a.data?.updatedAt || '') || 0;
+        const tsB = Date.parse(b.data?.updatedAt || '') || 0;
+        if (tsB !== tsA) return tsB - tsA;
+        return a.source === 'teachers' ? -1 : 1;
+      });
+      const primary = sorted[0];
+      const mergedData = sorted.reduce((acc, cur) => ({ ...cur.data, ...acc }), {} as any);
+
+      // Authoritative password check: use the most recently updated record that has passHash
+      const passRecords = sorted.filter((d) => typeof d.data?.passHash === 'string' && d.data.passHash.trim().length > 0);
+      const authoritativePass = passRecords.length > 0 ? passRecords[0].data.passHash.trim() : undefined;
+
+      // Also check if any matched record explicitly matches cleanPass (handles partial sync)
+      const matchesAnyPass =
+        !authoritativePass ||
+        authoritativePass === cleanPass ||
+        passRecords.some((d) => d.data.passHash.trim() === cleanPass && (Date.parse(d.data?.updatedAt || '') || 0) >= (Date.parse(passRecords[0].data?.updatedAt || '') || 0));
+
+      if (authoritativePass && !matchesAnyPass) {
         throw new Error('Mật khẩu không chính xác.');
       }
-      if (userData.role === 'teacher' && userData.isApproved !== true && userData.username?.toLowerCase() !== 'admin') {
+
+      // Authoritative approval check for teacher accounts
+      const teacherDocs = matchedDocs.filter((d) => d.source === 'teachers');
+      const role = mergedData.role || (teacherDocs.length > 0 ? 'teacher' : 'teacher');
+      const isAnyTeacherApproved = teacherDocs.some(
+        (d) => d.data?.status === 'active' || (d.data?.status !== 'pending' && d.data?.isApproved === true)
+      );
+      const isAnyUserApproved = matchedDocs.some(
+        (d) => d.source === 'users' && (d.data?.status === 'active' || d.data?.isApproved === true)
+      );
+      const isApproved =
+        role !== 'teacher' ||
+        clean === 'admin' ||
+        (teacherDocs.length > 0 ? isAnyTeacherApproved : isAnyUserApproved);
+
+      if (role === 'teacher' && !isApproved) {
         throw new Error('Tài khoản Giáo viên này đang chờ Quản trị viên (Admin) phê duyệt. Vui lòng liên hệ Admin để kích hoạt tài khoản!');
       }
+
+      const resolvedUsername = String(mergedData.username || usernameOrEmail.trim()).trim();
       const user: AppUser = {
-        uid: userData.uid || standardizedUserDocId,
-        role: userData.role || 'teacher',
-        fullName: userData.fullName || clean,
-        username: userData.username || clean,
-        email: userData.email,
-        school: userData.school,
-        className: userData.className,
-        subject: userData.subject,
-        sbd: userData.sbd,
-        createdAt: userData.createdAt,
-        isApproved: userData.isApproved ?? true,
+        uid: teacherDocs[0]?.id || primary.data?.uid || standardizedUserDocId,
+        role,
+        fullName: mergedData.fullName || resolvedUsername,
+        username: resolvedUsername,
+        email: mergedData.email || `${cleanCanonical}@edumath.edu.vn`,
+        school: mergedData.school || 'THPT Võ Thị Sáu',
+        schoolCode: mergedData.schoolCode || encodeSchoolName(mergedData.school || 'THPT Võ Thị Sáu'),
+        className: mergedData.className,
+        subject: mergedData.subject || 'Toán',
+        subjectCode: mergedData.subjectCode || encodeSubjectName(mergedData.subject || 'Toán'),
+        sbd: mergedData.sbd,
+        createdAt: typeof mergedData.createdAt === 'number' ? new Date(mergedData.createdAt).toISOString() : mergedData.createdAt,
+        isApproved: true,
+        approvedAt: mergedData.approvedAt,
+        approvedBy: mergedData.approvedBy,
       };
-      saveRegisteredUserLocally(clean, cleanPass, user);
+
+      // Self-heal canonical users doc if teacher was approved in 'teachers' while 'users' lagged
+      setDoc(
+        doc(db, USERS_COLLECTION, standardizedUserDocId),
+        { ...user, uid: standardizedUserDocId, status: 'active', isApproved: true, passHash: cleanPass, updatedAt: new Date().toISOString() },
+        { merge: true }
+      ).catch(() => {});
+
+      saveRegisteredUserLocally(resolvedUsername, cleanPass, user);
       setStoredUser(user);
       return user;
     }
   } catch (dbErr: any) {
-    if (dbErr.message.includes('Mật khẩu') || dbErr.message.includes('chờ Quản trị viên')) throw dbErr;
+    if (dbErr?.message?.includes('Mật khẩu') || dbErr?.message?.includes('chờ Quản trị viên')) throw dbErr;
   }
 
-  // 3. Check local registered users list
+  // 3. Check local registered users list (null-safe)
   const localUsers = getStoredRegisteredUsers();
   const matchedLocal = localUsers.find(
     (u) =>
-      (u.username.toLowerCase() === clean ||
-        u.username.toLowerCase() === cleanNormalized ||
-        u.user.email?.toLowerCase() === clean ||
-        (u.user.sbd && u.user.sbd.toLowerCase() === clean)) &&
+      ((u.username || '').toLowerCase() === clean ||
+        (u.username || '').toLowerCase() === cleanNormalized ||
+        (u.user?.username || '').toLowerCase() === clean ||
+        (u.user?.email || '').toLowerCase() === clean ||
+        (u.user?.sbd || '').toLowerCase() === clean) &&
       u.pass === cleanPass
   );
   if (matchedLocal) {
-    if (matchedLocal.user.role === 'teacher' && matchedLocal.user.isApproved !== true && matchedLocal.user.username.toLowerCase() !== 'admin') {
+    const localUName = (matchedLocal.user?.username || matchedLocal.username || '').toLowerCase();
+    if (matchedLocal.user.role === 'teacher' && matchedLocal.user.isApproved !== true && localUName !== 'admin') {
       throw new Error('Tài khoản Giáo viên này đang chờ Quản trị viên (Admin) phê duyệt. Vui lòng liên hệ Admin để kích hoạt tài khoản!');
     }
     setStoredUser(matchedLocal.user);
     return matchedLocal.user;
   }
 
-  // 4. Check student roster
+  // 4. Check student roster (null-safe)
   const roster = getStoredStudentRoster();
   const matchedStudent = roster.find(
     (s) =>
