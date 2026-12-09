@@ -130,42 +130,41 @@ export async function generateExamByPrompt(params: PromptExamRequest): Promise<E
  * Tuyệt đối không bị gián đoạn hay báo lỗi NOT_FOUND khi chạy trên môi trường Vercel hoặc mạng yếu.
  */
 export async function generateExamByMatrix(params: MatrixExamRequest): Promise<Exam> {
-  // 1. Auto-detect grade from filename and matrix topic: e.g. "KTKG1_TOAN11.pdf" -> Grade 11
+  // 1. Auto-detect grade from matrix or filename
   const detectedGrade = detectGradeFromFileName(
     params.matrixFileName || '',
     params.matrix?.topic || params.topic || ''
   );
-  const effectiveGrade: '10' | '11' | '12' = (params.matrixFileName ? detectedGrade : (params.grade || detectedGrade || '11')) as '10' | '11' | '12';
+  const effectiveGrade: '10' | '11' | '12' = (
+    params.matrix?.grade === '10' || params.matrix?.grade === '11' || params.matrix?.grade === '12'
+      ? params.matrix.grade
+      : params.matrixFileName
+      ? detectedGrade
+      : params.grade || detectedGrade || '11'
+  ) as '10' | '11' | '12';
   const defaultTopic = getDefaultTopicForGrade(effectiveGrade);
 
   let effectiveTopic = params.topic || params.matrix?.topic;
 
-  // Strict check: if Grade is 11, wipe out any Grade 12 topics
-  if (effectiveGrade === '11') {
+  // Strict check: only wipe genuinely leaked Grade 12-only topics when grade is 10/11
+  if (effectiveGrade === '11' || effectiveGrade === '10') {
     const isGrade12Leaked =
       !effectiveTopic ||
       effectiveTopic.includes('Lớp 12') ||
       effectiveTopic.includes('LỚP 12') ||
-      effectiveTopic.includes('Khảo sát') ||
+      effectiveTopic.includes('Nguyên hàm') ||
       effectiveTopic.includes('Tích phân') ||
-      effectiveTopic.includes('Cực trị') ||
       effectiveTopic.includes('Oxyz');
 
     if (isGrade12Leaked) {
       effectiveTopic = defaultTopic;
     }
-  } else if (effectiveGrade === '10') {
-    const isGrade12Leaked =
-      !effectiveTopic ||
-      effectiveTopic.includes('Lớp 12') ||
-      effectiveTopic.includes('LỚP 12') ||
-      effectiveTopic.includes('Khảo sát') ||
-      effectiveTopic.includes('Tích phân');
-
-    if (isGrade12Leaked) {
-      effectiveTopic = defaultTopic;
-    }
   }
+
+  const effectivePartsStructure =
+    params.partsStructure || params.matrix?.partsStructure || 'auto';
+  const effectivePart3Type =
+    params.part3Type || params.matrix?.part3Type || 'short_answer';
 
   try {
     const response = await fetch('/api/generate-exam', {
@@ -177,18 +176,17 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
         topic: effectiveTopic,
         textbook: params.textbook || params.matrix?.textbook || 'Kết Nối Tri Thức Với Cuộc Sống',
         matrix: params.matrix,
-        part3Type: params.part3Type || (params.matrix?.part3 as any)?.type || 'short_answer',
-        partsStructure: params.partsStructure || (params.matrix?.partsStructure as any) || 'auto',
+        part3Type: effectivePart3Type,
+        partsStructure: effectivePartsStructure,
         matrixFileBase64: params.matrixFileBase64,
         matrixFileName: params.matrixFileName,
         matrixMimeType: params.matrixMimeType || 'application/pdf',
-        extractedText: params.extractedText,
+        extractedText: params.extractedText || params.matrix?.rawMatrixText,
       }),
     });
 
     const rawText = await response.text();
 
-    // Check if response is valid JSON and not an HTML 404 page (Vercel NOT_FOUND)
     const isHtmlOrNotFound =
       rawText.trim().startsWith('<!DOCTYPE') ||
       rawText.trim().startsWith('<html') ||
@@ -199,16 +197,22 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
       const data = safeParseGeminiResponse(rawText);
       const exam: Exam = data.exam || data;
 
-      if (exam && Array.isArray(exam.multipleChoice) && exam.multipleChoice.length > 0) {
+      const hasAnyQuestion =
+        exam &&
+        ((Array.isArray(exam.multipleChoice) && exam.multipleChoice.length > 0) ||
+          (Array.isArray(exam.trueFalseQuestions) && exam.trueFalseQuestions.length > 0) ||
+          (Array.isArray(exam.essays) && exam.essays.length > 0) ||
+          (Array.isArray(exam.part3) && exam.part3.length > 0) ||
+          (Array.isArray(exam.part4) && exam.part4.length > 0));
+
+      if (hasAnyQuestion) {
         exam.grade = effectiveGrade;
 
         if (effectiveGrade === '11') {
-          exam.title = exam.title
+          exam.title = (exam.title || '')
             .replace(/TOÁN\s*LỚP\s*12/gi, 'TOÁN LỚP 11')
             .replace(/LỚP\s*12/gi, 'LỚP 11')
-            .replace(/Lớp\s*12/gi, 'Lớp 11')
-            .replace(/Khảo sát hàm số/gi, 'Lượng giác & Cấp số')
-            .replace(/Tích phân/gi, 'Giới hạn & Hình không gian');
+            .replace(/Lớp\s*12/gi, 'Lớp 11');
 
           if (!exam.title.toUpperCase().includes('LỚP 11')) {
             exam.title = `ĐỀ KIỂM TRA TOÁN LỚP 11 - ${(effectiveTopic || 'MA TRẬN GDPT 2018').toUpperCase()}`;
@@ -218,7 +222,7 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
             exam.examCode = `TOAN11-${Math.floor(100 + Math.random() * 900)}`;
           }
         } else if (effectiveGrade === '10') {
-          exam.title = exam.title
+          exam.title = (exam.title || '')
             .replace(/TOÁN\s*LỚP\s*12/gi, 'TOÁN LỚP 10')
             .replace(/LỚP\s*12/gi, 'LỚP 10')
             .replace(/Lớp\s*12/gi, 'Lớp 10');
@@ -243,14 +247,14 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
     console.warn('[ExamGenerator] Server /api/generate-exam failed, using resilient GDPT engine:', err.message);
   }
 
-  // Resilient fallback: Instantly build authentic standard exam matching the matrix file
+  // Resilient fallback: Instantly build authentic standard exam matching the matrix counts & structure
   console.log(`[ExamGenerator] Building resilient standard exam for Grade ${effectiveGrade} from matrix file: ${params.matrixFileName || 'Ma trận chuẩn'}`);
   return buildStandardGdptExam({
     grade: effectiveGrade,
     topic: effectiveTopic,
     textbook: params.textbook || params.matrix?.textbook,
-    part3Type: params.part3Type || (params.matrix?.part3 as any)?.type || 'short_answer',
-    partsStructure: params.partsStructure || (params.matrix?.partsStructure as any) || 'auto',
+    part3Type: effectivePart3Type,
+    partsStructure: effectivePartsStructure,
     matrix: params.matrix,
     matrixFileName: params.matrixFileName,
   });

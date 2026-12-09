@@ -49,7 +49,7 @@ import {
   AlertTriangle,
   Loader2
 } from 'lucide-react';
-import { AppUser, Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile } from './types/exam';
+import { AppUser, Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile, HomeworkAssignment, HomeworkSubmission } from './types/exam';
 import {
   generate45ExamVariants,
   AnswerMatrixRow,
@@ -82,7 +82,15 @@ import {
   getDeletedExamIds,
   markExamAsDeletedLocally,
   subscribeTeachersFromFirestore,
-  subscribeUsersFromFirestore
+  subscribeUsersFromFirestore,
+  getStoredHomeworks,
+  getStoredHomeworkSubmissions,
+  saveHomeworkToFirestore,
+  deleteHomeworkFromFirestore,
+  subscribeHomeworksFromFirestore,
+  saveHomeworkSubmissionToFirestore,
+  deleteHomeworkSubmissionFromFirestore,
+  subscribeHomeworkSubmissionsFromFirestore
 } from './services/firebase';
 import { isInvalidStudentName } from './services/studentRosterParser';
 import { ExamSession, groupExamsIntoSessions } from './services/examSessionService';
@@ -103,6 +111,7 @@ import { AuthPortal } from './components/AuthPortal';
 import { AuthModal } from './components/AuthModal';
 import { AdminTeacherApprovalModal } from './components/AdminTeacherApprovalModal';
 import { AdminPortalView } from './components/AdminPortalView';
+import { HomeworkManagerView } from './components/HomeworkManagerView';
 
 // High-level vertical sidebar navigation tabs (Tham khảo Ezthi Style & khoa học dễ nhìn)
 export type MainNavSection =
@@ -136,7 +145,7 @@ export default function App() {
 
   // Sub-tab selectors for grouped categories
   const [subExamTab, setSubExamTab] = useState<'bank' | 'create_ai' | 'create_file' | 'variants'>('bank');
-  const [subGradingTab, setSubGradingTab] = useState<'gradebook' | 'classes' | 'essay_grading'>('classes');
+  const [subGradingTab, setSubGradingTab] = useState<'gradebook' | 'classes' | 'essay_grading' | 'homework'>('classes');
   const [subToolsTab, setSubToolsTab] = useState<'python_code' | 'admin_approval' | 'guide'>('python_code');
 
   // Mobile drawer toggle
@@ -152,6 +161,8 @@ export default function App() {
   const [submissions, setSubmissions] = useState<StudentSubmission[]>([]);
   const [studentRoster, setStudentRoster] = useState<StudentRosterItem[]>([]);
   const [classes, setClasses] = useState<ClassGroup[]>(() => getStoredClasses());
+  const [homeworks, setHomeworks] = useState<HomeworkAssignment[]>(() => getStoredHomeworks());
+  const [homeworkSubmissions, setHomeworkSubmissions] = useState<HomeworkSubmission[]>(() => getStoredHomeworkSubmissions());
   const [confirmDeleteClassObj, setConfirmDeleteClassObj] = useState<ClassGroup | null>(null);
 
   // Danh sách lớp hiển thị: Giáo viên tạo lớp nào thì hiển thị lớp đó (Không ép hiển thị lớp mẫu, triệt tiêu mọi trùng lặp)
@@ -322,15 +333,14 @@ export default function App() {
   // Firebase Real-time listeners
   useEffect(() => {
     const unsubExams = subscribeExamsFromFirestore((firestoreExams) => {
-      if (firestoreExams.length > 0) {
-        const sanitized = firestoreExams.map(sanitizeExamQuestions);
-        setSavedExams(sanitized);
-        setCurrentExam((prev) => {
-          if (!prev) return sanitized[0];
-          const matched = sanitized.find((e) => e.id === prev.id);
-          return matched ? matched : sanitized[0];
-        });
-      }
+      const sanitized = firestoreExams.map(sanitizeExamQuestions);
+      setSavedExams(sanitized);
+      setCurrentExam((prev) => {
+        if (sanitized.length === 0) return null;
+        if (!prev) return sanitized[0];
+        const matched = sanitized.find((e) => e.id === prev.id);
+        return matched ? matched : sanitized[0];
+      });
     });
 
     const unsubSubs = subscribeSubmissionsFromFirestore((firestoreSubs) => {
@@ -347,12 +357,22 @@ export default function App() {
 
     const unsubUsers = subscribeUsersFromFirestore();
 
+    const unsubHomeworks = subscribeHomeworksFromFirestore((list) => {
+      setHomeworks(list);
+    });
+
+    const unsubHomeworkSubs = subscribeHomeworkSubmissionsFromFirestore((list) => {
+      setHomeworkSubmissions(list);
+    });
+
     return () => {
       unsubExams();
       unsubSubs();
       unsubRoster();
       unsubClasses();
       unsubUsers();
+      unsubHomeworks();
+      unsubHomeworkSubs();
     };
   }, []);
 
@@ -410,12 +430,29 @@ export default function App() {
   // Delete Exam from Cloud
   const handleDeleteExamFromCloud = async (examId: string, examCode?: string) => {
     try {
-      await deleteExamFromFirestore(examId, examCode);
-      setSavedExams((prev) => prev.filter((e) => e.id !== examId && (!examCode || e.examCode !== examCode)));
-      if (currentExam?.id === examId || (examCode && currentExam?.examCode === examCode)) {
-        const remaining = savedExams.filter((e) => e.id !== examId && (!examCode || e.examCode !== examCode));
-        setCurrentExam(remaining.length > 0 ? remaining[0] : null);
-      }
+      const target = savedExams.find((e) => e.id === examId || (examCode && e.examCode === examCode));
+      const resolvedCode = examCode || target?.examCode;
+      await deleteExamFromFirestore(examId, resolvedCode);
+
+      setSavedExams((prev) => {
+        const remaining = prev.filter(
+          (e) =>
+            e.id !== examId &&
+            (!resolvedCode || (e.examCode !== resolvedCode && e.masterExamCode !== resolvedCode))
+        );
+        setCurrentExam((curr) => {
+          if (
+            curr &&
+            (curr.id === examId ||
+              (resolvedCode && (curr.examCode === resolvedCode || curr.masterExamCode === resolvedCode)))
+          ) {
+            return remaining.length > 0 ? remaining[0] : null;
+          }
+          return curr;
+        });
+        return remaining;
+      });
+
       showToast('Đã xóa đề thi khỏi ngân hàng thành công.');
     } catch (e: any) {
       showToast(e.message || 'Lỗi xóa đề thi', 'error');
@@ -686,6 +723,9 @@ export default function App() {
       setCurrentNav('classes_grading');
       setSubGradingTab('essay_grading');
       setIsEssayGradingModalOpen(true);
+    } else if (target === 'homework') {
+      setCurrentNav('classes_grading');
+      setSubGradingTab('homework');
     } else if (target === 'python_code') {
       setCurrentNav('tools');
       setSubToolsTab('python_code');
@@ -766,6 +806,7 @@ export default function App() {
         if (subGradingTab === 'gradebook') return 'Lớp học & Chấm điểm / Bảng điểm & Thống kê';
         if (subGradingTab === 'classes') return 'Lớp học & Chấm điểm / Quản lý Lớp học & Học sinh';
         if (subGradingTab === 'essay_grading') return 'Lớp học & Chấm điểm / Chấm bài tự luận AI';
+        if (subGradingTab === 'homework') return 'Lớp học & Chấm điểm / Giao Bài Tập Về Nhà & Chấm Ảnh AI';
         return 'Lớp học & Chấm điểm';
       case 'tools':
         if (subToolsTab === 'python_code') return 'Công cụ & Tiện ích / Mã nguồn Python Toán học';
@@ -1212,8 +1253,11 @@ export default function App() {
               {subExamTab === 'create_ai' && (
                 <TeacherExamStudio
                   currentExam={currentExam}
+                  savedExams={savedExams}
                   onExamCreated={handleExamCreated}
                   onSaveExamToCloud={handleSaveExamToCloud}
+                  onDeleteExamFromCloud={handleDeleteExamFromCloud}
+                  onSelectSavedExam={(exam) => setCurrentExam(exam)}
                   showToast={showToast}
                 />
               )}
@@ -1260,6 +1304,12 @@ export default function App() {
               onGoToTeacher={() => setCurrentNav('overview')}
               backendUrl={backendUrl}
               onOpenAuthModal={() => setIsAuthModalOpen(true)}
+              homeworks={homeworks}
+              homeworkSubmissions={homeworkSubmissions}
+              onSaveHomeworkSubmission={async (sub) => {
+                setHomeworkSubmissions((prev) => [sub, ...prev.filter((s) => s.id !== sub.id)]);
+                await saveHomeworkSubmissionToFirestore(sub);
+              }}
             />
           )}
 
@@ -1301,6 +1351,19 @@ export default function App() {
                   >
                     <Sparkles className="w-4 h-4 text-amber-300" />
                     <span>Chấm Bài Tự Luận AI Viết Tay</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSubGradingTab('homework')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
+                      subGradingTab === 'homework'
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <BookOpen className="w-4 h-4" />
+                    <span>Bài Tập Về Nhà & Chấm Ảnh AI ({homeworks.length})</span>
                   </button>
                 </div>
 
@@ -2018,6 +2081,35 @@ export default function App() {
                     </ul>
                   </div>
                 </div>
+              )}
+
+              {/* CHẾ ĐỘ 4: BÀI TẬP VỀ NHÀ & CHẤM ẢNH BÀI KIỂM TRA BẰNG AI */}
+              {subGradingTab === 'homework' && (
+                <HomeworkManagerView
+                  currentUser={currentUser}
+                  classes={displayedClasses}
+                  roster={displayedRoster}
+                  savedExams={savedExams}
+                  homeworks={homeworks}
+                  homeworkSubmissions={homeworkSubmissions}
+                  onSaveHomework={async (hw) => {
+                    setHomeworks((prev) => [hw, ...prev.filter((h) => h.id !== hw.id)]);
+                    await saveHomeworkToFirestore(hw);
+                  }}
+                  onDeleteHomework={async (homeworkId) => {
+                    setHomeworks((prev) => prev.filter((h) => h.id !== homeworkId));
+                    await deleteHomeworkFromFirestore(homeworkId);
+                  }}
+                  onSaveSubmission={async (sub) => {
+                    setHomeworkSubmissions((prev) => [sub, ...prev.filter((s) => s.id !== sub.id)]);
+                    await saveHomeworkSubmissionToFirestore(sub);
+                  }}
+                  onDeleteSubmission={async (submissionId) => {
+                    setHomeworkSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
+                    await deleteHomeworkSubmissionFromFirestore(submissionId);
+                  }}
+                  showToast={showToast}
+                />
               )}
             </div>
           )}

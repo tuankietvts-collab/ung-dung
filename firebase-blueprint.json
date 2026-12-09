@@ -176,6 +176,53 @@
         "studentCount": { "type": "number" }
       },
       "required": ["id", "name", "grade"]
+    },
+    "HomeworkAssignment": {
+      "title": "HomeworkAssignment",
+      "description": "Homework assignment created by teachers with selectable app-direct AI sequential grading or email submission mode",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 255 },
+        "description": { "type": "string" },
+        "grade": { "type": "string", "maxLength": 30 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "dueDate": { "type": "string", "maxLength": 64 },
+        "maxPoints": { "type": "number" },
+        "gradingMode": { "type": "string", "enum": ["app_direct", "email_submission"] },
+        "autoGradeOnUpload": { "type": "boolean" },
+        "teacherEmail": { "type": "string", "maxLength": 150 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 150 },
+        "assignedClassNames": { "type": "array" },
+        "assignedStudentIds": { "type": "array" },
+        "linkedExamId": { "type": "string", "maxLength": 128 },
+        "linkedExamCode": { "type": "string", "maxLength": 64 },
+        "linkedExamTitle": { "type": "string", "maxLength": 255 },
+        "answerKeyText": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "closed"] }
+      },
+      "required": ["id", "title", "gradingMode", "maxPoints", "createdAt"]
+    },
+    "HomeworkSubmission": {
+      "title": "HomeworkSubmission",
+      "description": "Student uploaded test/homework images with AI sequential grading score and detailed feedback",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "homeworkId": { "type": "string", "maxLength": 128 },
+        "homeworkTitle": { "type": "string", "maxLength": 255 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "studentClass": { "type": "string", "maxLength": 50 },
+        "studentEmail": { "type": "string", "maxLength": 150 },
+        "submissionChannel": { "type": "string", "enum": ["app_direct", "email_submission"] },
+        "status": { "type": "string", "enum": ["pending", "grading", "graded", "error"] },
+        "submittedAt": { "type": "string" },
+        "gradedAt": { "type": "string" }
+      },
+      "required": ["id", "homeworkId", "studentName", "submissionChannel", "status", "submittedAt"]
     }
   },
   "firestore": {
@@ -202,6 +249,14 @@
     "/users/{userId}": {
       "schema": "User",
       "description": "Collection of registered users with role-based access"
+    },
+    "/homeworks/{homeworkId}": {
+      "schema": "HomeworkAssignment",
+      "description": "Collection of homework assignments created by teachers"
+    },
+    "/homework_submissions/{submissionId}": {
+      "schema": "HomeworkSubmission",
+      "description": "Collection of student homework image submissions and AI grading results"
     }
   }
 }

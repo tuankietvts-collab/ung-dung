@@ -51,5 +51,38 @@ service cloud.firestore {
       allow create, update: if isValidId(userId);
       allow delete: if isValidId(userId);
     }
+
+    function isValidHomework(data) {
+      return data.keys().hasAll(['id', 'title', 'gradingMode', 'maxPoints', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 255 &&
+        data.gradingMode in ['app_direct', 'email_submission'] &&
+        data.maxPoints is number && data.maxPoints > 0 && data.maxPoints <= 100 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidHomeworkSubmission(data) {
+      return data.keys().hasAll(['id', 'homeworkId', 'studentName', 'submissionChannel', 'status', 'submittedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.homeworkId is string && data.homeworkId.size() > 0 && data.homeworkId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 150 &&
+        data.submissionChannel in ['app_direct', 'email_submission'] &&
+        data.status in ['pending', 'grading', 'graded', 'error'] &&
+        data.submittedAt is string && data.submittedAt.size() <= 64;
+    }
+
+    // Collection of homework assignments created by teachers
+    match /homeworks/{homeworkId} {
+      allow read: if true;
+      allow create, update: if isValidId(homeworkId) && isValidHomework(request.resource.data);
+      allow delete: if isValidId(homeworkId);
+    }
+
+    // Collection of student homework submissions and AI grading results
+    match /homework_submissions/{submissionId} {
+      allow read: if true;
+      allow create, update: if isValidId(submissionId) && isValidHomeworkSubmission(request.resource.data);
+      allow delete: if isValidId(submissionId);
+    }
   }
 }

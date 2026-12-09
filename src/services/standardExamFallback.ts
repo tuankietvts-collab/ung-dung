@@ -942,31 +942,50 @@ export function applyPartsStructure(
   matrix?: ExamMatrixData,
   _part3Type: 'short_answer' | 'essay' = 'short_answer'
 ): Exam {
+  const numOr = (v: any, fb: number) =>
+    v !== undefined && v !== null && !Number.isNaN(Number(v)) ? Number(v) : fb;
+
   let effectiveStructure = structure;
   if (effectiveStructure === 'auto' || !effectiveStructure) {
-    if (matrix?.partsStructure) {
+    const p2Cnt = numOr(matrix?.part2?.totalQuestions, 0);
+    const p3Cnt = numOr(matrix?.part3?.totalQuestions, 0);
+    const p4Cnt = numOr(matrix?.part4?.totalQuestions, 0);
+    if (matrix?.partsStructure && matrix.partsStructure !== 'auto') {
       effectiveStructure = matrix.partsStructure;
-    } else if (matrix?.partsCount === 1 || (matrix?.part1 && !matrix?.part2?.totalQuestions && !matrix?.part3?.totalQuestions)) {
+    } else if (matrix?.partsCount === 1 || (matrix?.part1 && p2Cnt === 0 && p3Cnt === 0 && p4Cnt === 0)) {
       effectiveStructure = '1_part';
-    } else if (matrix?.partsCount === 2 || (matrix?.part1 && !matrix?.part2?.totalQuestions && matrix?.part3?.totalQuestions)) {
+    } else if (matrix?.partsCount === 2 || (matrix?.part1 && (p2Cnt === 0 || p3Cnt === 0) && p4Cnt === 0)) {
       effectiveStructure = '2_parts';
-    } else if (matrix?.partsCount === 4 || (matrix?.part1 && matrix?.part2 && matrix?.part3 && matrix?.part4)) {
+    } else if (matrix?.partsCount === 4 || p4Cnt > 0) {
       effectiveStructure = '4_parts';
     } else {
       effectiveStructure = '3_parts';
     }
   }
 
+  const mcTarget = numOr(matrix?.part1?.totalQuestions, exam.multipleChoice?.length || 12);
+  const tfTarget = numOr(matrix?.part2?.totalQuestions, exam.trueFalseQuestions?.length || 4);
+  const p3Target = numOr(matrix?.part3?.totalQuestions, exam.essays?.length || 2);
+  const p4Target = numOr(matrix?.part4?.totalQuestions, 2);
+
+  const trimMc = (pool: MultipleChoiceQuestion[], count: number, totalPts: number) => {
+    const sliced = pool.slice(0, Math.max(0, count));
+    const pt = Number((totalPts / (sliced.length || 1)).toFixed(2));
+    return sliced.map((q) => ({ ...q, points: pt }));
+  };
+
+  const trimTf = (pool: TrueFalseQuestion[], count: number) =>
+    pool.slice(0, Math.max(0, count)).map((q) => ({ ...q }));
+
   // 1 PHẦN: Trắc nghiệm 4 lựa chọn 100%
   if (effectiveStructure === '1_part') {
-    const mcCount = exam.multipleChoice?.length || 12;
-    const pointsPerQ = Number((10.0 / (mcCount || 1)).toFixed(2));
-    const mc = (exam.multipleChoice || []).map((q) => ({ ...q, points: pointsPerQ }));
+    const p1Pts = numOr(matrix?.part1?.points, 10.0);
+    const mc = trimMc(exam.multipleChoice || [], mcTarget, p1Pts);
     return {
       ...exam,
       partsCount: 1,
       partsStructure: '1_part',
-      totalPoints: 10,
+      totalPoints: numOr(matrix?.totalPoints, 10),
       multipleChoice: mc,
       trueFalseQuestions: [],
       essays: [],
@@ -977,19 +996,37 @@ export function applyPartsStructure(
     };
   }
 
-  // 2 PHẦN: Trắc nghiệm (7đ) + Tự luận / Trả lời ngắn (3đ)
+  // 2 PHẦN: Phần I + Phần II/III
   if (effectiveStructure === '2_parts') {
-    const mcCount = exam.multipleChoice?.length || 12;
-    const pointsPerMc = Number((7.0 / (mcCount || 1)).toFixed(2));
-    const mc = (exam.multipleChoice || []).map((q) => ({ ...q, points: pointsPerMc }));
-    const essayCount = exam.essays?.length || 3;
-    const pointsPerEssay = Number((3.0 / (essayCount || 1)).toFixed(2));
-    const essays = (exam.essays || []).map((q) => ({ ...q, maxPoints: pointsPerEssay }));
+    const p1Pts = numOr(matrix?.part1?.points, 7.0);
+    const mc = trimMc(exam.multipleChoice || [], mcTarget, p1Pts);
+
+    if (tfTarget > 0 && p3Target === 0) {
+      const tf = trimTf(exam.trueFalseQuestions || [], tfTarget);
+      return {
+        ...exam,
+        partsCount: 2,
+        partsStructure: '2_parts',
+        totalPoints: numOr(matrix?.totalPoints, 10),
+        multipleChoice: mc,
+        trueFalseQuestions: tf,
+        essays: [],
+        part1: mc,
+        part2: tf,
+        part3: [],
+        part4: [],
+      };
+    }
+
+    const p3Pts = numOr(matrix?.part3?.points, 3.0);
+    const slicedEssays = (exam.essays || []).slice(0, Math.max(0, p3Target));
+    const pointsPerEssay = Number((p3Pts / (slicedEssays.length || 1)).toFixed(2));
+    const essays = slicedEssays.map((q) => ({ ...q, maxPoints: pointsPerEssay }));
     return {
       ...exam,
       partsCount: 2,
       partsStructure: '2_parts',
-      totalPoints: 10,
+      totalPoints: numOr(matrix?.totalPoints, 10),
       multipleChoice: mc,
       trueFalseQuestions: [],
       essays,
@@ -1000,29 +1037,27 @@ export function applyPartsStructure(
     };
   }
 
-  // 4 PHẦN: TN nhiều lựa chọn (3đ) + Đúng/Sai (3đ) + Trả lời ngắn (2đ) + Tự luận (2đ)
+  // 4 PHẦN
   if (effectiveStructure === '4_parts') {
-    const mc = (exam.multipleChoice || []).map((q) => ({
-      ...q,
-      points: Number((3.0 / ((exam.multipleChoice || []).length || 1)).toFixed(2)),
-    }));
-    const tf = (exam.trueFalseQuestions || []).map((q) => ({
-      ...q,
-      pointsPerSub: 0.1875,
-    }));
+    const p1Pts = numOr(matrix?.part1?.points, 3.0);
+    const p3Pts = numOr(matrix?.part3?.points, 2.0);
+    const p4Pts = numOr(matrix?.part4?.points, 2.0);
+    const mc = trimMc(exam.multipleChoice || [], mcTarget, p1Pts);
+    const tf = trimTf(exam.trueFalseQuestions || [], tfTarget);
 
-    const shortAnswers: EssayQuestion[] = (
-      exam.essays.filter((e) => e.type === 'short_answer' || (!e.type && e.shortAnswerKey)).length > 0
-        ? exam.essays.filter((e) => e.type === 'short_answer' || (!e.type && e.shortAnswerKey))
-        : exam.essays.slice(0, 4)
-    ).map((q, idx) => ({
+    const rawShort = exam.essays.filter((e) => e.type === 'short_answer' || (!e.type && e.shortAnswerKey));
+    const shortPool = rawShort.length > 0 ? rawShort : exam.essays;
+    const slicedShort = shortPool.slice(0, Math.max(0, p3Target));
+    const p3PtEach = Number((p3Pts / (slicedShort.length || 1)).toFixed(2));
+    const shortAnswers: EssayQuestion[] = slicedShort.map((q, idx) => ({
       ...q,
       id: `sa_${idx + 1}`,
       type: 'short_answer' as const,
-      maxPoints: 0.5,
+      maxPoints: p3PtEach,
     }));
 
-    const essayQuestions: EssayQuestion[] = [
+    const p4PtEach = Number((p4Pts / (Math.max(1, p4Target))).toFixed(2));
+    const defaultP4: EssayQuestion[] = [
       {
         id: 'essay_p4_1',
         type: 'essay' as const,
@@ -1032,11 +1067,11 @@ export function applyPartsStructure(
             : exam.grade === '10'
             ? 'Một cổng chào hình parabol có chiều cao 8 mét và khoảng cách giữa hai chân cổng là 12 mét. Người ta muốn thiết kế một khung pano hình chữ nhật đặt phía trong cổng. Tìm diện tích lớn nhất của khung chữ nhật đó.'
             : 'Một hồ bơi hình chữ nhật có chu vi 120 mét. Tìm kích thước của hồ bơi để diện tích mặt nước là lớn nhất.',
-        maxPoints: 1.0,
+        maxPoints: p4PtEach,
         shortAnswerKey: exam.grade === '11' ? '12' : exam.grade === '10' ? '48' : '900',
         rubric: [
-          { step: 'Bước 1', description: 'Thiết lập mô hình hàm số hoặc phương trình tương ứng.', points: 0.5 },
-          { step: 'Bước 2', description: 'Giải và tìm giá trị tối ưu, kết luận đáp số.', points: 0.5 },
+          { step: 'Bước 1', description: 'Thiết lập mô hình hàm số hoặc phương trình tương ứng.', points: Number((p4PtEach / 2).toFixed(2)) },
+          { step: 'Bước 2', description: 'Giải và tìm giá trị tối ưu, kết luận đáp số.', points: Number((p4PtEach / 2).toFixed(2)) },
         ],
       },
       {
@@ -1048,20 +1083,21 @@ export function applyPartsStructure(
             : exam.grade === '10'
             ? 'Trong mặt phẳng tọa độ $Oxy$, cho tam giác $ABC$ có $A(1; 3), B(-2; 1), C(4; -1)$. Tìm tọa độ trực tâm $H$ của tam giác $ABC$ và tính diện tích tam giác $ABC$.'
             : 'Cho hình lăng trụ tam giác đều $ABC.A\'B\'C\'$ có cạnh đáy bằng $a$, khoảng cách từ $A$ đến mặt phẳng $(A\'BC)$ bằng $\\frac{a\\sqrt{3}}{4}$. Tính thể tích khối lăng trụ đã cho.',
-        maxPoints: 1.0,
+        maxPoints: p4PtEach,
         shortAnswerKey: 'a*sqrt(3)/4',
         rubric: [
-          { step: 'Bước 1', description: 'Dựng hình, xác định đường cao và khoảng cách.', points: 0.5 },
-          { step: 'Bước 2', description: 'Tính toán ra kết quả chính xác theo công thức.', points: 0.5 },
+          { step: 'Bước 1', description: 'Dựng hình, xác định đường cao và khoảng cách.', points: Number((p4PtEach / 2).toFixed(2)) },
+          { step: 'Bước 2', description: 'Tính toán ra kết quả chính xác theo công thức.', points: Number((p4PtEach / 2).toFixed(2)) },
         ],
       },
     ];
+    const essayQuestions = defaultP4.slice(0, Math.max(0, p4Target));
 
     return {
       ...exam,
       partsCount: 4,
       partsStructure: '4_parts',
-      totalPoints: 10,
+      totalPoints: numOr(matrix?.totalPoints, 10),
       multipleChoice: mc,
       trueFalseQuestions: tf,
       essays: [...shortAnswers, ...essayQuestions],
@@ -1073,14 +1109,25 @@ export function applyPartsStructure(
   }
 
   // 3 PHẦN: Chuẩn Bộ GD&ĐT (Phần I + Phần II + Phần III)
+  const p1Pts = numOr(matrix?.part1?.points, 3.0);
+  const p3Pts = numOr(matrix?.part3?.points, 3.0);
+  const mc = trimMc(exam.multipleChoice || [], mcTarget, p1Pts);
+  const tf = trimTf(exam.trueFalseQuestions || [], tfTarget);
+  const p3Sliced = (exam.essays || []).slice(0, Math.max(0, p3Target));
+  const p3PtEach = Number((p3Pts / (p3Sliced.length || 1)).toFixed(2));
+  const p3Final = p3Sliced.map((q) => ({ ...q, maxPoints: p3PtEach }));
+
   return {
     ...exam,
     partsCount: 3,
     partsStructure: '3_parts',
-    totalPoints: 10,
-    part1: exam.multipleChoice,
-    part2: exam.trueFalseQuestions,
-    part3: exam.essays,
+    totalPoints: numOr(matrix?.totalPoints, 10),
+    multipleChoice: mc,
+    trueFalseQuestions: tf,
+    essays: p3Final,
+    part1: mc,
+    part2: tf,
+    part3: p3Final,
     part4: [],
   };
 }

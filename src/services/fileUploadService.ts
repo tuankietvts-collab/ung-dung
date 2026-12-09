@@ -20,10 +20,9 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
   const cleanName = (fileName || '').toLowerCase();
   const normalized = (cleanName + ' ' + (textContent || '')).toLowerCase();
 
-  // 1. Grade 11 checks (Exact matches like 11.pdf, 11_de, toan11, lop 11, khoi 11)
+  // 1. Explicit Grade declarations in content or filename have highest priority
   if (
     /(^|[^0-9])11([^0-9]|$)/.test(cleanName) ||
-    cleanName.includes('11') ||
     normalized.includes('toán 11') ||
     normalized.includes('toan 11') ||
     normalized.includes('toan11') ||
@@ -31,25 +30,13 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
     normalized.includes('lop 11') ||
     normalized.includes('lop11') ||
     normalized.includes('khối 11') ||
-    normalized.includes('khoi 11') ||
-    normalized.includes('lượng giác') ||
-    normalized.includes('luong giac') ||
-    normalized.includes('cấp số cộng') ||
-    normalized.includes('cap so cong') ||
-    normalized.includes('cấp số nhân') ||
-    normalized.includes('cap so nhan') ||
-    normalized.includes('giới hạn') ||
-    normalized.includes('gioi han') ||
-    normalized.includes('dãy số') ||
-    normalized.includes('day so')
+    normalized.includes('khoi 11')
   ) {
     return '11';
   }
 
-  // 2. Grade 10 checks (Exact matches like 10.pdf, toan10, lop 10, khoi 10)
   if (
     /(^|[^0-9])10([^0-9]|$)/.test(cleanName) ||
-    cleanName.includes('10') ||
     normalized.includes('toán 10') ||
     normalized.includes('toan 10') ||
     normalized.includes('toan10') ||
@@ -57,20 +44,13 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
     normalized.includes('lop 10') ||
     normalized.includes('lop10') ||
     normalized.includes('khối 10') ||
-    normalized.includes('khoi 10') ||
-    normalized.includes('hàm số bậc hai') ||
-    normalized.includes('tam thức bậc hai') ||
-    normalized.includes('parabol') ||
-    normalized.includes('vectơ') ||
-    normalized.includes('vector')
+    normalized.includes('khoi 10')
   ) {
     return '10';
   }
 
-  // 3. Grade 12 checks
   if (
     /(^|[^0-9])12([^0-9]|$)/.test(cleanName) ||
-    cleanName.includes('12') ||
     normalized.includes('toán 12') ||
     normalized.includes('toan 12') ||
     normalized.includes('toan12') ||
@@ -78,7 +58,13 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
     normalized.includes('lop 12') ||
     normalized.includes('lop12') ||
     normalized.includes('khối 12') ||
-    normalized.includes('khoi 12') ||
+    normalized.includes('khoi 12')
+  ) {
+    return '12';
+  }
+
+  // 2. Topic heuristics when explicit grade label is absent
+  if (
     normalized.includes('nguyên hàm') ||
     normalized.includes('tích phân') ||
     normalized.includes('oxyz')
@@ -86,8 +72,27 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
     return '12';
   }
 
-  // Fallback: if filename contains 11 -> 11, if 10 -> 10, otherwise default to 11 (avoid hardcoding 12!)
-  if (cleanName.includes('11')) return '11';
+  if (
+    normalized.includes('lượng giác') ||
+    normalized.includes('luong giac') ||
+    normalized.includes('cấp số cộng') ||
+    normalized.includes('cap so cong') ||
+    normalized.includes('cấp số nhân') ||
+    normalized.includes('cap so nhan')
+  ) {
+    return '11';
+  }
+
+  if (
+    normalized.includes('hàm số bậc hai') ||
+    normalized.includes('tam thức bậc hai') ||
+    normalized.includes('vectơ') ||
+    normalized.includes('vector')
+  ) {
+    return '10';
+  }
+
+  if (cleanName.includes('12')) return '12';
   if (cleanName.includes('10')) return '10';
   return '11';
 }

@@ -1,6 +1,6 @@
 import XLSX from 'xlsx-js-style';
 import mammoth from 'mammoth';
-import { Exam, EssayGradingResult, RubricStep, StudentSubmission, ExamMatrixData, GradingCalibrationFeedback } from '../types/exam';
+import { Exam, EssayGradingResult, RubricStep, StudentSubmission, ExamMatrixData, GradingCalibrationFeedback, HomeworkGradingResult, HomeworkAttachment } from '../types/exam';
 import { generateExamByPrompt, generateExamByMatrix, recreateExamWithVariations } from './examGenerator';
 import { safeParseGeminiResponse } from './safeJsonParser';
 import { buildStandardGdptExam } from './standardExamFallback';
@@ -282,6 +282,107 @@ export async function gradeEssayApi(payload: GradeEssayPayload): Promise<EssayGr
   const rawText = await response.text();
   if (!response.ok) {
     let errorMsg = 'Lỗi khi chấm bài tự luận';
+    try {
+      const err = safeParseGeminiResponse(rawText);
+      errorMsg = err.error || errorMsg;
+    } catch {
+      errorMsg = rawText || errorMsg;
+    }
+    throw new Error(errorMsg);
+  }
+
+  const data = safeParseGeminiResponse(rawText);
+  return data.evaluation;
+}
+
+// 2.1 Compress image file safely (< 180KB per page) for Firestore 1MB doc limit & fast Gemini Vision
+export async function compressHomeworkFile(file: File, maxWidth = 1300, quality = 0.72): Promise<HomeworkAttachment> {
+  const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  if (file.type.startsWith('image/')) {
+    const rawDataUrl: string = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+    const compressedDataUrl: string = await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+        let out = canvas.toDataURL('image/jpeg', quality);
+        if (out.length > 260000) {
+          out = canvas.toDataURL('image/jpeg', 0.56);
+        }
+        resolve(out);
+      };
+      img.onerror = () => resolve(rawDataUrl);
+      img.src = rawDataUrl;
+    });
+
+    return {
+      id,
+      fileName: file.name,
+      mimeType: 'image/jpeg',
+      dataUrl: compressedDataUrl,
+    };
+  }
+
+  // PDF or other small document
+  if (file.size > 750 * 1024) {
+    throw new Error(`File "${file.name}" vượt quá 750KB. Vui lòng chụp ảnh bài làm hoặc nén PDF nhỏ hơn 750KB.`);
+  }
+  const dataUrl: string = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+  return {
+    id,
+    fileName: file.name,
+    mimeType: file.type || 'application/pdf',
+    dataUrl,
+  };
+}
+
+export interface GradeHomeworkPayload {
+  homeworkTitle: string;
+  homeworkDescription?: string;
+  answerKeyText?: string;
+  linkedExamSummary?: string;
+  maxPoints?: number;
+  problemImages?: Array<{ dataUrl: string; mimeType?: string; fileName?: string }>;
+  studentImages?: Array<{ dataUrl: string; mimeType?: string; fileName?: string }>;
+  studentName?: string;
+  studentClass?: string;
+  studentNote?: string;
+}
+
+export async function gradeHomeworkApi(payload: GradeHomeworkPayload): Promise<HomeworkGradingResult> {
+  const response = await fetch('/api/grade-homework', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const rawText = await response.text();
+  if (!response.ok) {
+    let errorMsg = 'Lỗi khi AI chấm bài tập về nhà';
     try {
       const err = safeParseGeminiResponse(rawText);
       errorMsg = err.error || errorMsg;

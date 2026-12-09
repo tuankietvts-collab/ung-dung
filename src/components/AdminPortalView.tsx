@@ -376,7 +376,6 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
 
   // Delete student from system
   const handleDeleteStudent = async (studentId: string, studentName: string) => {
-    if (!window.confirm(`Bạn có chắc muốn xóa học sinh "${studentName}" khỏi hệ thống?`)) return;
     try {
       await deleteStudentFromFirestore(studentId);
       showToast(`Đã xóa học sinh "${studentName}" khỏi hệ thống!`);
@@ -738,10 +737,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    // Approve all pending
-                    if (window.confirm(`Bạn có chắc chắn muốn duyệt nhanh TẤT CẢ ${pendingTeachers.length} giáo viên này?`)) {
-                      pendingTeachers.forEach((t) => handleToggleApproval(t, true));
-                    }
+                    pendingTeachers.forEach((t) => handleToggleApproval(t, true));
                   }}
                   className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition-all cursor-pointer shrink-0"
                 >
@@ -1143,11 +1139,7 @@ export const AdminPortalView: React.FC<AdminPortalViewProps> = ({
                       {onDeleteExam && (
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm(`Admin: Bạn có chắc chắn muốn xóa đề thi [${exam.examCode}] - "${exam.title}"?`)) {
-                              onDeleteExam(exam.id);
-                            }
-                          }}
+                          onClick={() => onDeleteExam(exam.id)}
                           className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-950 text-rose-400 text-[11px] font-semibold border border-slate-700 transition-all cursor-pointer"
                         >
                           Xóa Đề

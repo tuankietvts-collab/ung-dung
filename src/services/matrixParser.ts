@@ -101,39 +101,67 @@ export async function parseMatrixDocument(
     const data = safeParseGeminiResponse(responseText);
     const matrix: ExamMatrixData = data.matrix || createDefaultMatrixForGrade(detectedGrade);
 
-    // Hard guarantee: sync the grade
-    matrix.grade = detectedGrade;
+    // Sync grade only if missing; keep server's grade if detected accurately
+    const finalGrade = (matrix.grade === '10' || matrix.grade === '11' || matrix.grade === '12')
+      ? matrix.grade
+      : detectedGrade;
+    matrix.grade = finalGrade;
 
-    // Strict validation: Grade 11 files must NEVER carry Grade 12 topics
-    if (detectedGrade === '11') {
+    if (rawText && !matrix.rawMatrixText) {
+      matrix.rawMatrixText = rawText;
+    }
+
+    // Strict validation: only wipe genuinely leaked Grade 12-only terms when grade is 10/11
+    if (finalGrade === '11') {
       const isLop12Topic =
         !matrix.topic ||
         matrix.topic.includes('Lớp 12') ||
         matrix.topic.includes('LỚP 12') ||
-        matrix.topic.includes('Khảo sát') ||
         matrix.topic.includes('Tích phân') ||
-        matrix.topic.includes('Cực trị') ||
+        matrix.topic.includes('Nguyên hàm') ||
         matrix.topic.includes('Oxyz');
 
       if (isLop12Topic) {
         matrix.topic = getDefaultTopicForGrade('11');
       }
-    } else if (detectedGrade === '10') {
+    } else if (finalGrade === '10') {
       const isLop12Topic =
         !matrix.topic ||
         matrix.topic.includes('Lớp 12') ||
         matrix.topic.includes('LỚP 12') ||
-        matrix.topic.includes('Khảo sát') ||
-        matrix.topic.includes('Tích phân');
+        matrix.topic.includes('Tích phân') ||
+        matrix.topic.includes('Nguyên hàm') ||
+        matrix.topic.includes('Oxyz');
 
       if (isLop12Topic) {
         matrix.topic = getDefaultTopicForGrade('10');
       }
     }
 
+    // Infer partsCount / partsStructure cleanly from non-zero parts if missing
+    const p1 = matrix.part1?.totalQuestions ?? 0;
+    const p2 = matrix.part2?.totalQuestions ?? 0;
+    const p3 = matrix.part3?.totalQuestions ?? 0;
+    const p4 = matrix.part4?.totalQuestions ?? 0;
+    if (!matrix.partsStructure || matrix.partsStructure === 'auto') {
+      if (p4 > 0) matrix.partsStructure = '4_parts';
+      else if (p2 > 0 && p3 > 0) matrix.partsStructure = '3_parts';
+      else if (p1 > 0 && (p3 > 0 || p2 > 0)) matrix.partsStructure = '2_parts';
+      else if (p1 > 0) matrix.partsStructure = '1_part';
+      else matrix.partsStructure = '3_parts';
+    }
+    if (!matrix.partsCount) {
+      matrix.partsCount =
+        matrix.partsStructure === '1_part' ? 1 :
+        matrix.partsStructure === '2_parts' ? 2 :
+        matrix.partsStructure === '4_parts' ? 4 : 3;
+    }
+
     return matrix;
   } catch (err: any) {
     console.warn('[MatrixParser] Server extraction fallback to local detected matrix:', err.message);
-    return createDefaultMatrixForGrade(detectedGrade, `Ma trận bóc tách từ file: ${fileName}`);
+    const fallback = createDefaultMatrixForGrade(detectedGrade, `Ma trận bóc tách từ file: ${fileName}`);
+    if (rawText) fallback.rawMatrixText = rawText;
+    return fallback;
   }
 }

@@ -297,4 +297,88 @@ export interface ExamMatrixData {
   partsCount?: number; // 1, 2, 3, hoặc 4 phần
   partsStructure?: '1_part' | '2_parts' | '3_parts' | '4_parts' | 'auto';
   rawSummary?: string;
+  detailedTopics?: string;
+  rawMatrixText?: string;
 }
+
+// ==========================================
+// Homework Assignment & AI Image Grading Types
+// ==========================================
+export type HomeworkGradingMode = 'app_direct' | 'email_submission';
+
+export interface HomeworkAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+export interface HomeworkAssignment {
+  id: string;
+  title: string;
+  description: string;
+  grade?: string;
+  subject?: string;
+  dueDate: string;
+  maxPoints: number;
+  gradingMode: HomeworkGradingMode;
+  autoGradeOnUpload?: boolean;
+  teacherEmail?: string;
+  teacherId?: string;
+  teacherName?: string;
+  assignedClassNames: string[];
+  assignedStudentIds?: string[];
+  linkedExamId?: string;
+  linkedExamCode?: string;
+  linkedExamTitle?: string;
+  problemAttachments?: HomeworkAttachment[];
+  answerKeyText?: string;
+  createdAt: string;
+  updatedAt?: string;
+  status?: 'active' | 'closed';
+}
+
+export interface HomeworkItemEvaluation {
+  itemTitle: string;
+  maxPoints: number;
+  awardedPoints: number;
+  isCorrect: boolean;
+  comment: string;
+}
+
+export interface HomeworkGradingResult {
+  detectedStudentName?: string;
+  ocrTranscription: string;
+  itemEvaluations: HomeworkItemEvaluation[];
+  strengths: string[];
+  weaknesses: string[];
+  improvementSuggestions: string[];
+  totalScore: number;
+  maxPoints: number;
+  detailedFeedback: string;
+  gradedAt: string;
+}
+
+export interface HomeworkSubmission {
+  id: string;
+  homeworkId: string;
+  homeworkTitle: string;
+  studentId: string;
+  studentName: string;
+  studentClass: string;
+  studentEmail?: string;
+  submissionChannel: HomeworkGradingMode;
+  emailDispatchedAt?: string;
+  emailRecipient?: string;
+  attachments: HomeworkAttachment[];
+  studentNote?: string;
+  status: 'pending' | 'grading' | 'graded' | 'error';
+  gradingError?: string;
+  aiGrading?: HomeworkGradingResult;
+  teacherScoreOverride?: number;
+  teacherExtraComment?: string;
+  feedbackEmailSentAt?: string;
+  submittedAt: string;
+  gradedAt?: string;
+}
+

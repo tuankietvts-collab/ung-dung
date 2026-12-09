@@ -24,7 +24,7 @@ interface ExamBankViewProps {
   onSelectExam: (exam: Exam) => void;
   onNavigate: (tab: any) => void;
   onOpenAssignModal?: () => void;
-  onDeleteExam?: (examId: string) => void;
+  onDeleteExam?: (examId: string, examCode?: string) => Promise<void> | void;
   showToast?: (msg: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -41,6 +41,8 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedGrade, setSelectedGrade] = useState<'all' | '10' | '11' | '12'>('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [examToDelete, setExamToDelete] = useState<Exam | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const filteredExams = savedExams.filter((exam) => {
     // Hide internal variant children from top-level bank list to treat 1 exam session as 1 test
@@ -234,11 +236,7 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
                     {onDeleteExam && (
                       <button
                         type="button"
-                        onClick={() => {
-                          if (confirm(`Bạn có chắc chắn muốn xóa đề thi "${exam.title}" (${exam.examCode})?`)) {
-                            onDeleteExam(exam.id);
-                          }
-                        }}
+                        onClick={() => setExamToDelete(exam)}
                         className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-200 transition-colors cursor-pointer"
                         title="Xóa đề thi khỏi hệ thống"
                       >
@@ -252,6 +250,59 @@ export const ExamBankView: React.FC<ExamBankViewProps> = ({
           })
         )}
       </div>
+
+      {/* Confirmation Modal (Zero window.confirm so it works inside iframe) */}
+      {examToDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 text-slate-900 space-y-4 animate-in zoom-in-95 duration-150">
+            <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-600 flex items-center justify-center mx-auto">
+              <Trash2 className="w-6 h-6" />
+            </div>
+
+            <div className="text-center space-y-2">
+              <h4 className="text-lg font-black text-slate-900">
+                Xác Nhận Xóa Đề Thi
+              </h4>
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Thầy/Cô có chắc chắn muốn xóa đề thi này khỏi Ngân hàng đề và Cloud Firebase không?
+              </p>
+              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs font-bold text-slate-800 text-left space-y-1">
+                <div>Tiêu đề: <span className="text-indigo-700">{examToDelete.title}</span></div>
+                <div>Mã đề: <span className="font-mono text-slate-700">{examToDelete.examCode}</span></div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setExamToDelete(null)}
+                className="py-2.5 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors cursor-pointer"
+              >
+                Hủy Bỏ
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={async () => {
+                  if (!onDeleteExam) return;
+                  setIsDeleting(true);
+                  try {
+                    await onDeleteExam(examToDelete.id, examToDelete.examCode);
+                    setExamToDelete(null);
+                  } finally {
+                    setIsDeleting(false);
+                  }
+                }}
+                className="py-2.5 px-4 bg-rose-600 hover:bg-rose-700 text-white font-extrabold text-xs rounded-xl shadow-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isDeleting ? 'Đang Xóa...' : 'Đồng Ý Xóa Đề'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

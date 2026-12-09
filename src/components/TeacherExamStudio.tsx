@@ -65,7 +65,7 @@ interface TeacherExamStudioProps {
   onRosterUpdated?: (newRoster: StudentRosterItem[]) => void;
   onExamCreated: (newExam: Exam) => void;
   onSaveExamToCloud?: (exam: Exam) => Promise<void>;
-  onDeleteExamFromCloud?: (examId: string) => Promise<void>;
+  onDeleteExamFromCloud?: (examId: string, examCode?: string) => Promise<void>;
   onSelectSavedExam?: (exam: Exam) => void;
   onGenerate45Variants?: (config?: VariantGenerationConfig) => void;
   onSelectVariant?: (variant: Exam) => void;
@@ -144,15 +144,25 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
   const DEFAULT_MATRIX: ExamMatrixData = createDefaultMatrixForGrade('11');
 
   const [parsedMatrix, setParsedMatrix] = useState<ExamMatrixData>(() => createDefaultMatrixForGrade('11'));
+  const [isParsingMatrix, setIsParsingMatrix] = useState<boolean>(false);
 
-  // Update specific field in matrix
+  // Update specific field in matrix (supports parts 1-4 and auto-infers partsStructure)
   const updateMatrixField = (
-    section: 'part1' | 'part2' | 'part3',
+    section: 'part1' | 'part2' | 'part3' | 'part4',
     field: string,
     value: number
   ) => {
     setParsedMatrix((prev) => {
-      const sec = { ...prev[section], [field]: Math.max(0, value) };
+      const existingSec = prev[section] || {
+        title: section === 'part4' ? 'Phần IV: Tự luận' : 'Phần',
+        nhanBiet: 0,
+        thongHieu: 0,
+        vanDung: 0,
+        vanDungCao: 0,
+        totalQuestions: 0,
+        points: 0,
+      };
+      const sec = { ...existingSec, [field]: Math.max(0, value) };
       if (field === 'nhanBiet' || field === 'thongHieu' || field === 'vanDung' || field === 'vanDungCao') {
         sec.totalQuestions =
           (sec.nhanBiet || 0) +
@@ -160,10 +170,28 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
           (sec.vanDung || 0) +
           (sec.vanDungCao || 0);
       }
-      return {
+      const next: ExamMatrixData = {
         ...prev,
         [section]: sec,
       };
+      const p1 = next.part1?.totalQuestions || 0;
+      const p2 = next.part2?.totalQuestions || 0;
+      const p3 = next.part3?.totalQuestions || 0;
+      const p4 = next.part4?.totalQuestions || 0;
+      if (p4 > 0) {
+        next.partsCount = 4;
+        next.partsStructure = '4_parts';
+      } else if (p2 > 0 && p3 > 0) {
+        next.partsCount = 3;
+        next.partsStructure = '3_parts';
+      } else if (p1 > 0 && (p2 > 0 || p3 > 0)) {
+        next.partsCount = 2;
+        next.partsStructure = '2_parts';
+      } else {
+        next.partsCount = 1;
+        next.partsStructure = '1_part';
+      }
+      return next;
     });
   };
 
@@ -174,18 +202,11 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
     setMatrixFile(file);
     setMatrixFileName(file.name);
     setError(null);
+    setIsParsingMatrix(true);
 
-    // Auto-detect grade immediately from filename (e.g. 11.pdf -> Grade 11)
     const detected = detectGradeFromFileName(file.name);
     if (detected) {
       setGrade(detected);
-      const newTopic = getDefaultTopicForGrade(detected);
-      setTopic(newTopic);
-      setParsedMatrix((prev) => ({
-        ...prev,
-        grade: detected,
-        topic: newTopic,
-      }));
     }
 
     try {
@@ -193,15 +214,19 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
       if (payload.fileBase64) {
         setMatrixBase64(payload.fileBase64);
       }
-      if (payload.extractedText) {
-        setMatrixText(payload.extractedText);
-      }
-      if (payload.detectedGrade) {
-        setGrade(payload.detectedGrade);
-        setTopic(payload.detectedTopic);
-      }
-      const parsed = await parseMatrixDocument(file);
+      setMatrixText(payload.extractedText || '');
+
+      const parsed = await parseMatrixDocument({
+        fileName: payload.fileName,
+        fileBase64: payload.fileBase64,
+        mimeType: payload.mimeType,
+        extractedText: payload.extractedText,
+      });
+
       if (parsed) {
+        if (payload.extractedText && !parsed.rawMatrixText) {
+          parsed.rawMatrixText = payload.extractedText;
+        }
         setParsedMatrix(parsed);
         if (parsed.grade) setGrade(parsed.grade);
         if (parsed.topic) setTopic(parsed.topic);
@@ -209,6 +234,8 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
       }
     } catch (err: any) {
       console.warn('Matrix file processing notice:', err.message);
+    } finally {
+      setIsParsingMatrix(false);
     }
   };
 
@@ -335,16 +362,24 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
     }
   };
 
-  // Handle Mode 2: Matrix (Cơ chế 2)
+  // Handle Mode 2: Matrix (Cơ chế 2 - Tuyệt đối bám sát ma trận)
   const handleGenerateFromMatrix = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isParsingMatrix) return;
     setIsGenerating(true);
     setError(null);
 
     try {
-      const detectedGrade = detectGradeFromFileName(matrixFileName || '', topic);
-      const effectiveGrade: '10' | '11' | '12' = (matrixFileName ? detectedGrade : (grade || detectedGrade || '11')) as '10' | '11' | '12';
+      const detectedGrade = detectGradeFromFileName(matrixFileName || '', parsedMatrix?.topic || matrixText || topic);
+      const effectiveGrade: '10' | '11' | '12' = (
+        parsedMatrix?.grade === '10' || parsedMatrix?.grade === '11' || parsedMatrix?.grade === '12'
+          ? parsedMatrix.grade
+          : matrixFileName
+          ? detectedGrade
+          : grade || detectedGrade || '11'
+      ) as '10' | '11' | '12';
       const effectiveTopic = parsedMatrix?.topic || topic || getDefaultTopicForGrade(effectiveGrade);
+      const effectiveMatrixStructure = parsedMatrix?.partsStructure || 'auto';
 
       const generated = await generateExamByMatrix({
         grade: effectiveGrade,
@@ -353,14 +388,15 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
         matrixFileBase64: matrixBase64 || undefined,
         matrixFileName: matrixFileName || undefined,
         matrixMimeType: matrixFile?.type || (matrixFileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream'),
-        extractedText: matrixText || undefined,
+        extractedText: matrixText || parsedMatrix?.rawMatrixText || undefined,
         matrix: {
           ...parsedMatrix,
           grade: effectiveGrade,
           topic: effectiveTopic,
+          part3Type: part3Choice,
         },
         part3Type: part3Choice,
-        partsStructure: partsStructureChoice,
+        partsStructure: effectiveMatrixStructure,
       });
 
       onExamCreated(generated);
@@ -946,37 +982,157 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
 
               {/* Upload Dropzone or Uploaded File Card */}
               {matrixFileName ? (
-                <div className="p-4 rounded-2xl bg-emerald-50/70 border-2 border-emerald-400 flex items-center justify-between gap-3 shadow-xs">
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <FileSpreadsheet className="w-6 h-6" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200">
-                          File Ma Trận Đã Chọn
-                        </span>
-                        <span className="text-[11px] font-black text-indigo-800 bg-indigo-100 px-2.5 py-0.5 rounded-md border border-indigo-200">
-                          Khối: Toán Lớp {grade}
-                        </span>
-                        <span className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
-                          <Check className="w-3.5 h-3.5" /> Sẵn sàng tạo đề
-                        </span>
+                <div className="space-y-3">
+                  <div className="p-4 rounded-2xl bg-emerald-50/70 border-2 border-emerald-400 flex items-center justify-between gap-3 shadow-xs">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+                        {isParsingMatrix ? <Loader2 className="w-6 h-6 animate-spin" /> : <FileSpreadsheet className="w-6 h-6" />}
                       </div>
-                      <p className="text-sm font-black text-slate-900 truncate mt-0.5">{matrixFileName}</p>
-                      <p className="text-[11px] text-slate-600 font-medium">
-                        Đã bóc tách ma trận chuẩn <b className="text-indigo-700">Môn Toán Lớp {grade}</b>. Hệ thống đối chiếu và sinh đề bám sát 100% chương trình Lớp {grade}.
-                      </p>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-black text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200">
+                            File Ma Trận Đã Chọn
+                          </span>
+                          <span className="text-[11px] font-black text-indigo-800 bg-indigo-100 px-2.5 py-0.5 rounded-md border border-indigo-200">
+                            Khối: Toán Lớp {parsedMatrix?.grade || grade}
+                          </span>
+                          <span className="text-[11px] text-emerald-700 font-bold flex items-center gap-1">
+                            {isParsingMatrix ? (
+                              <>Đang đọc & bóc tách ma trận...</>
+                            ) : (
+                              <>
+                                <Check className="w-3.5 h-3.5" /> Đã bóc tách ({parsedMatrix?.partsCount || 3} phần)
+                              </>
+                            )}
+                          </span>
+                        </div>
+                        <p className="text-sm font-black text-slate-900 truncate mt-0.5">{matrixFileName}</p>
+                        <p className="text-[11px] text-slate-600 font-medium">
+                          {parsedMatrix?.rawSummary || `Đã bóc tách ma trận chuẩn Môn Toán Lớp ${parsedMatrix?.grade || grade}.`}
+                        </p>
+                      </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => matrixFileInputRef.current?.click()}
+                      className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-300 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer shadow-2xs"
+                    >
+                      Đổi file khác
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => matrixFileInputRef.current?.click()}
-                    className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 hover:text-slate-900 border border-slate-300 rounded-xl text-xs font-bold shrink-0 transition-colors cursor-pointer shadow-2xs"
-                  >
-                    Đổi file khác
-                  </button>
+                  {/* Bảng Thông Số Ma Trận Đã Bóc Tách (Cho phép kiểm tra & điều chỉnh trước khi tạo đề) */}
+                  {!isParsingMatrix && (
+                    <div className="p-4 rounded-2xl bg-white border border-slate-200 space-y-3 text-xs shadow-2xs">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
+                          <Table className="w-3.5 h-3.5 text-indigo-600" />
+                          Thông số ma trận sẽ áp dụng tuyệt đối
+                        </span>
+                        <select
+                          value={parsedMatrix.partsStructure || '3_parts'}
+                          onChange={(e) => {
+                            const val = e.target.value as '1_part' | '2_parts' | '3_parts' | '4_parts';
+                            setParsedMatrix((prev) => ({
+                              ...prev,
+                              partsStructure: val,
+                              partsCount: val === '1_part' ? 1 : val === '2_parts' ? 2 : val === '4_parts' ? 4 : 3,
+                            }));
+                          }}
+                          className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-900 font-bold text-[11px]"
+                        >
+                          <option value="1_part">1 Phần (Chỉ TN 4 lựa chọn)</option>
+                          <option value="2_parts">2 Phần (TN + TL/TLN)</option>
+                          <option value="3_parts">3 Phần (Chuẩn Bộ GD&ĐT)</option>
+                          <option value="4_parts">4 Phần (TN + Đ/S + TLN + TL)</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-500 mb-1">Chủ đề / Nội dung kiến thức trong ma trận:</label>
+                        <input
+                          type="text"
+                          value={parsedMatrix.topic || ''}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setParsedMatrix((prev) => ({ ...prev, topic: val }));
+                            setTopic(val);
+                          }}
+                          className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:border-indigo-500"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="p-2.5 rounded-xl bg-blue-50/70 border border-blue-200">
+                          <div className="text-[10px] font-bold text-blue-800 uppercase">Phần I (TN 4 PA)</div>
+                          <div className="flex items-center gap-1 mt-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={50}
+                              value={parsedMatrix.part1?.totalQuestions ?? 0}
+                              onChange={(e) => updateMatrixField('part1', 'totalQuestions', Number(e.target.value))}
+                              className="w-12 px-1.5 py-0.5 bg-white border border-blue-200 rounded font-black text-slate-900 text-center"
+                            />
+                            <span className="text-[11px] text-slate-600">câu • {parsedMatrix.part1?.points ?? 0}đ</span>
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                          <div className="text-[10px] font-bold text-amber-800 uppercase">Phần II (Đúng/Sai)</div>
+                          <div className="flex items-center gap-1 mt-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={20}
+                              value={parsedMatrix.part2?.totalQuestions ?? 0}
+                              onChange={(e) => updateMatrixField('part2', 'totalQuestions', Number(e.target.value))}
+                              className="w-12 px-1.5 py-0.5 bg-white border border-amber-200 rounded font-black text-slate-900 text-center"
+                            />
+                            <span className="text-[11px] text-slate-600">câu • {parsedMatrix.part2?.points ?? 0}đ</span>
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                          <div className="text-[10px] font-bold text-emerald-800 uppercase">Phần III ({part3Choice === 'short_answer' ? 'TL Ngắn' : 'Tự Luận'})</div>
+                          <div className="flex items-center gap-1 mt-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={20}
+                              value={parsedMatrix.part3?.totalQuestions ?? 0}
+                              onChange={(e) => updateMatrixField('part3', 'totalQuestions', Number(e.target.value))}
+                              className="w-12 px-1.5 py-0.5 bg-white border border-emerald-200 rounded font-black text-slate-900 text-center"
+                            />
+                            <span className="text-[11px] text-slate-600">câu • {parsedMatrix.part3?.points ?? 0}đ</span>
+                          </div>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-purple-50/70 border border-purple-200">
+                          <div className="text-[10px] font-bold text-purple-800 uppercase">Phần IV (Tự Luận)</div>
+                          <div className="flex items-center gap-1 mt-1">
+                            <input
+                              type="number"
+                              min={0}
+                              max={10}
+                              value={parsedMatrix.part4?.totalQuestions ?? 0}
+                              onChange={(e) => updateMatrixField('part4', 'totalQuestions', Number(e.target.value))}
+                              className="w-12 px-1.5 py-0.5 bg-white border border-purple-200 rounded font-black text-slate-900 text-center"
+                            />
+                            <span className="text-[11px] text-slate-600">câu • {parsedMatrix.part4?.points ?? 0}đ</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {parsedMatrix.detailedTopics && (
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-700 whitespace-pre-line max-h-28 overflow-y-auto">
+                          <span className="font-bold text-slate-900 block mb-0.5">Phân bổ câu hỏi theo ma trận:</span>
+                          {parsedMatrix.detailedTopics}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div
@@ -1074,10 +1230,15 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
               {/* Action Button: Direct One-Click Exam Generation */}
               <button
                 type="submit"
-                disabled={isGenerating || !matrixFileName}
+                disabled={isGenerating || isParsingMatrix || !matrixFileName}
                 className="w-full py-3.5 px-5 rounded-xl font-black text-white text-sm shadow-md transition-all flex items-center justify-center gap-2 bg-gradient-to-r from-blue-600 via-indigo-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 disabled:opacity-50 cursor-pointer"
               >
-                {isGenerating ? (
+                {isParsingMatrix ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Đang phân tích cấu trúc ma trận từ file...</span>
+                  </>
+                ) : isGenerating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>AI đang phân tích ma trận và tạo đề thi hoàn chỉnh...</span>
@@ -2252,7 +2413,8 @@ Câu 1. Cho hình chóp tứ giác đều $S.ABCD$ có cạnh đáy bằng $4$, 
         }}
         onDeleteExam={async (examId) => {
           if (onDeleteExamFromCloud) {
-            await onDeleteExamFromCloud(examId);
+            const target = savedExams.find((e) => e.id === examId);
+            await onDeleteExamFromCloud(examId, target?.examCode);
           }
         }}
       />
@@ -2401,7 +2563,7 @@ Câu 1. Cho hình chóp tứ giác đều $S.ABCD$ có cạnh đáy bằng $4$, 
                   if (!onDeleteExamFromCloud) return;
                   setIsDeletingExam(true);
                   try {
-                    await onDeleteExamFromCloud(currentExam.id);
+                    await onDeleteExamFromCloud(currentExam.id, currentExam.examCode);
                     setIsConfirmDeleteExamOpen(false);
                   } finally {
                     setIsDeletingExam(false);

@@ -37,8 +37,9 @@ import {
   History
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Exam, StudentSubmission, EssayGradingResult, StudentRosterItem, AppUser } from '../types/exam';
+import { Exam, StudentSubmission, EssayGradingResult, StudentRosterItem, AppUser, HomeworkAssignment, HomeworkSubmission } from '../types/exam';
 import { StudentEssayUpload } from './StudentEssayUpload';
+import { StudentHomeworkView } from './StudentHomeworkView';
 import { MathRenderer } from './MathRenderer';
 import { QuestionVisual } from './QuestionVisual';
 import { MathFormulaEditor } from './MathFormulaEditor';
@@ -119,6 +120,9 @@ interface StudentExamRoomProps {
   onGoToTeacher?: () => void;
   backendUrl?: string;
   onOpenAuthModal?: () => void;
+  homeworks?: HomeworkAssignment[];
+  homeworkSubmissions?: HomeworkSubmission[];
+  onSaveHomeworkSubmission?: (sub: HomeworkSubmission) => Promise<void>;
 }
 
 export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
@@ -135,6 +139,9 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
   onGoToTeacher,
   backendUrl = '',
   onOpenAuthModal,
+  homeworks = [],
+  homeworkSubmissions = [],
+  onSaveHomeworkSubmission,
 }) => {
   const exam = React.useMemo(() => (rawExam ? sanitizeExamQuestions(rawExam) : null), [rawExam]);
   // Check URL parameters for direct link access
@@ -940,6 +947,20 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
             </div>
           )}
         </div>
+
+        {/* Bài Tập Về Nhà & Chấm Ảnh AI */}
+        {onSaveHomeworkSubmission && (
+          <StudentHomeworkView
+            currentUser={currentUser || null}
+            studentName={studentName}
+            studentClass={studentClass}
+            studentId={studentId}
+            savedExams={savedExams}
+            homeworks={homeworks}
+            homeworkSubmissions={homeworkSubmissions}
+            onSaveSubmission={onSaveHomeworkSubmission}
+          />
+        )}
 
         {/* Lịch sử làm bài thi */}
         {mySubmissions.length > 0 && (

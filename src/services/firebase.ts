@@ -24,7 +24,7 @@ import {
   orderBy
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile, AppUser, UserRole, GradingCalibrationFeedback, StudentAppeal } from '../types/exam';
+import { Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile, AppUser, UserRole, GradingCalibrationFeedback, StudentAppeal, HomeworkAssignment, HomeworkSubmission } from '../types/exam';
 import { DEFAULT_SAMPLE_EXAMS } from '../data/defaultExam';
 import { isInvalidStudentName } from './studentRosterParser';
 import { sanitizeExamQuestions } from './examPermuter';
@@ -169,17 +169,16 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
   throw new Error(JSON.stringify(errInfo));
 }
 
-// Test connection on boot
+// Test connection helper (no automatic boot call against restricted /test/connection rule)
 export async function testConnection() {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDocs(collection(db, EXAMS_COLLECTION));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn("Firestore offline or connecting...");
     }
   }
 }
-testConnection();
 
 // Collection names
 const EXAMS_COLLECTION = 'exams';
@@ -201,10 +200,25 @@ export function markExamAsDeletedLocally(examId: string, examCode?: string): voi
     const deleted = getDeletedExamIds();
     if (examId) deleted.add(examId);
     if (examCode) deleted.add(examCode);
+
+    // Also inspect stored exams before filtering to mark any related variant IDs/codes
+    const raw = localStorage.getItem(EXAMS_STORAGE_KEY);
+    const currentList: Exam[] = raw ? JSON.parse(raw) : DEFAULT_SAMPLE_EXAMS;
+    const remaining: Exam[] = [];
+
+    for (const e of currentList) {
+      const isMatch =
+        (examId && e.id === examId) ||
+        (examCode && (e.examCode === examCode || e.masterExamCode === examCode));
+      if (isMatch) {
+        if (e.id) deleted.add(e.id);
+        if (e.examCode) deleted.add(e.examCode);
+      } else {
+        remaining.push(e);
+      }
+    }
+
     localStorage.setItem(DELETED_EXAMS_STORAGE_KEY, JSON.stringify(Array.from(deleted)));
-    const remaining = getStoredExams().filter(
-      (e) => e.id !== examId && (!examCode || e.examCode !== examCode)
-    );
     localStorage.setItem(EXAMS_STORAGE_KEY, JSON.stringify(remaining));
   } catch (e) {
     console.error('Error marking exam deleted:', e);
@@ -217,7 +231,7 @@ export function getStoredExams(): Exam[] {
     const raw = localStorage.getItem(EXAMS_STORAGE_KEY);
     const list: Exam[] = raw ? JSON.parse(raw) : DEFAULT_SAMPLE_EXAMS;
     return list
-      .filter((e) => !deleted.has(e.id) && !deleted.has(e.examCode))
+      .filter((e) => !deleted.has(e.id) && !deleted.has(e.examCode) && !(e.masterExamCode && deleted.has(e.masterExamCode)))
       .map(sanitizeExamQuestions);
   } catch {
     return [];
@@ -258,7 +272,6 @@ export async function saveExamToFirestore(exam: Exam): Promise<void> {
     console.error('Local exam save error:', e);
   }
 
-  const path = `${EXAMS_COLLECTION}/${exam.id}`;
   try {
     const examDocRef = doc(db, EXAMS_COLLECTION, exam.id);
     const dataToSave = {
@@ -272,19 +285,32 @@ export async function saveExamToFirestore(exam: Exam): Promise<void> {
 }
 
 /**
- * Delete an exam from Firebase Cloud Firestore and LocalStorage
+ * Delete an exam (and any matching variants or doc IDs) from Firebase Cloud Firestore and LocalStorage
  */
 export async function deleteExamFromFirestore(examId: string, examCode?: string): Promise<void> {
   markExamAsDeletedLocally(examId, examCode);
   try {
+    const deleteTasks: Promise<any>[] = [];
     if (examId) {
-      const examDocRef = doc(db, EXAMS_COLLECTION, examId);
-      await deleteDoc(examDocRef);
+      deleteTasks.push(deleteDoc(doc(db, EXAMS_COLLECTION, examId)).catch(() => {}));
     }
     if (examCode && examCode !== examId) {
-      const codeDocRef = doc(db, EXAMS_COLLECTION, examCode);
-      await deleteDoc(codeDocRef).catch(() => {});
+      deleteTasks.push(deleteDoc(doc(db, EXAMS_COLLECTION, examCode)).catch(() => {}));
     }
+
+    // Query collection to purge any documents matching by field id, examCode, or masterExamCode (variants)
+    const snap = await getDocs(collection(db, EXAMS_COLLECTION));
+    snap.forEach((d) => {
+      const data = d.data() as Exam;
+      const matchesId = examId && (d.id === examId || data?.id === examId);
+      const matchesCode = examCode && (d.id === examCode || data?.examCode === examCode || data?.masterExamCode === examCode);
+      if (matchesId || matchesCode) {
+        markExamAsDeletedLocally(d.id, data?.examCode);
+        deleteTasks.push(deleteDoc(d.ref).catch(() => {}));
+      }
+    });
+
+    await Promise.allSettled(deleteTasks);
   } catch (error) {
     console.warn('Firestore exam delete note (deleted locally):', error);
   }
@@ -304,11 +330,18 @@ export function subscribeExamsFromFirestore(
       const exams: Exam[] = [];
       const deleted = getDeletedExamIds();
       snapshot.forEach((docSnap) => {
-        const item = docSnap.data() as Exam;
-        if (!deleted.has(item.id) && !deleted.has(item.examCode)) {
+        const rawData = docSnap.data() as Exam;
+        const item = { ...rawData, id: rawData.id || docSnap.id };
+        if (
+          !deleted.has(docSnap.id) &&
+          !deleted.has(item.id) &&
+          !deleted.has(item.examCode) &&
+          !(item.masterExamCode && deleted.has(item.masterExamCode))
+        ) {
           exams.push(item);
         }
       });
+
       if (exams.length > 0) {
         saveExamsLocally(exams);
         exams.sort((a, b) => {
@@ -317,6 +350,10 @@ export function subscribeExamsFromFirestore(
           return timeB.localeCompare(timeA);
         });
         onExams(exams);
+      } else if (!snapshot.empty) {
+        // Firestore had docs, but all of them were deleted locally
+        saveExamsLocally([]);
+        onExams([]);
       } else {
         const local = getStoredExams();
         onExams(local);
@@ -2214,3 +2251,165 @@ export async function logoutTeacher(): Promise<void> {
   setStoredTeacherProfile(null);
   signInAnonymously(auth).catch(() => {});
 }
+
+// ==========================================
+// Homework Assignments & AI Image Submissions
+// ==========================================
+const HOMEWORKS_COLLECTION = 'homeworks';
+const HOMEWORK_SUBMISSIONS_COLLECTION = 'homework_submissions';
+const HOMEWORKS_STORAGE_KEY = 'edumath_homeworks';
+const HOMEWORK_SUBS_STORAGE_KEY = 'edumath_homework_submissions';
+
+function stripUndefinedDeep<T>(obj: T): T {
+  if (Array.isArray(obj)) {
+    return obj.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (obj && typeof obj === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return obj;
+}
+
+export function getStoredHomeworks(): HomeworkAssignment[] {
+  try {
+    const raw = localStorage.getItem(HOMEWORKS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHomeworksLocally(list: HomeworkAssignment[]): void {
+  try {
+    localStorage.setItem(HOMEWORKS_STORAGE_KEY, JSON.stringify(list));
+  } catch (e) {
+    console.warn('Local homework save quota warning:', e);
+  }
+}
+
+export function getStoredHomeworkSubmissions(): HomeworkSubmission[] {
+  try {
+    const raw = localStorage.getItem(HOMEWORK_SUBS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHomeworkSubmissionsLocally(list: HomeworkSubmission[]): void {
+  try {
+    localStorage.setItem(HOMEWORK_SUBS_STORAGE_KEY, JSON.stringify(list.slice(0, 60)));
+  } catch (e) {
+    console.warn('Local homework submission save quota warning:', e);
+  }
+}
+
+export async function saveHomeworkToFirestore(hw: HomeworkAssignment): Promise<void> {
+  const cleanHw = stripUndefinedDeep({
+    ...hw,
+    updatedAt: new Date().toISOString(),
+  });
+  const local = getStoredHomeworks();
+  saveHomeworksLocally([cleanHw, ...local.filter((h) => h.id !== cleanHw.id)]);
+
+  const path = `${HOMEWORKS_COLLECTION}/${cleanHw.id}`;
+  try {
+    const docRef = doc(db, HOMEWORKS_COLLECTION, cleanHw.id);
+    await setDoc(docRef, cleanHw, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteHomeworkFromFirestore(homeworkId: string): Promise<void> {
+  const local = getStoredHomeworks().filter((h) => h.id !== homeworkId);
+  saveHomeworksLocally(local);
+
+  const path = `${HOMEWORKS_COLLECTION}/${homeworkId}`;
+  try {
+    await deleteDoc(doc(db, HOMEWORKS_COLLECTION, homeworkId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeHomeworksFromFirestore(
+  onHomeworks: (homeworks: HomeworkAssignment[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  const colRef = collection(db, HOMEWORKS_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list: HomeworkAssignment[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as HomeworkAssignment);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      saveHomeworksLocally(list);
+      onHomeworks(list);
+    },
+    (error) => {
+      console.warn('Error listening to homeworks, using local cache:', error);
+      onHomeworks(getStoredHomeworks());
+      if (onError) onError(error);
+    }
+  );
+}
+
+export async function saveHomeworkSubmissionToFirestore(sub: HomeworkSubmission): Promise<void> {
+  const cleanSub = stripUndefinedDeep(sub);
+  const local = getStoredHomeworkSubmissions();
+  saveHomeworkSubmissionsLocally([cleanSub, ...local.filter((s) => s.id !== cleanSub.id)]);
+
+  const path = `${HOMEWORK_SUBMISSIONS_COLLECTION}/${cleanSub.id}`;
+  try {
+    const docRef = doc(db, HOMEWORK_SUBMISSIONS_COLLECTION, cleanSub.id);
+    await setDoc(docRef, cleanSub, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteHomeworkSubmissionFromFirestore(submissionId: string): Promise<void> {
+  const local = getStoredHomeworkSubmissions().filter((s) => s.id !== submissionId);
+  saveHomeworkSubmissionsLocally(local);
+
+  const path = `${HOMEWORK_SUBMISSIONS_COLLECTION}/${submissionId}`;
+  try {
+    await deleteDoc(doc(db, HOMEWORK_SUBMISSIONS_COLLECTION, submissionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeHomeworkSubmissionsFromFirestore(
+  onSubmissions: (submissions: HomeworkSubmission[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  const colRef = collection(db, HOMEWORK_SUBMISSIONS_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list: HomeworkSubmission[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as HomeworkSubmission);
+      });
+      list.sort((a, b) => (b.submittedAt || '').localeCompare(a.submittedAt || ''));
+      saveHomeworkSubmissionsLocally(list);
+      onSubmissions(list);
+    },
+    (error) => {
+      console.warn('Error listening to homework submissions, using local cache:', error);
+      onSubmissions(getStoredHomeworkSubmissions());
+      if (onError) onError(error);
+    }
+  );
+}
+
