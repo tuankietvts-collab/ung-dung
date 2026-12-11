@@ -5,6 +5,7 @@ import { buildStandardGdptExam } from './standardExamFallback';
 
 export interface PromptExamRequest {
   grade: string;
+  subject?: string;
   topic: string;
   textbook: string;
   difficulty?: string;
@@ -46,17 +47,23 @@ export interface RecreateExamRequest {
  */
 export async function generateExamByPrompt(params: PromptExamRequest): Promise<Exam> {
   const effectiveGrade = params.grade || '11';
+  const effectiveSubject = (params.subject || 'Toán học').trim() || 'Toán học';
+  const isMathSubject = /^to[aá]n(\s*h[oọ]c)?$/i.test(effectiveSubject);
   let effectiveTopic = params.topic;
 
-  // Safeguard against Grade 12 leakage when grade is 11 or 10
-  if (effectiveGrade === '11') {
-    if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Khảo sát') || effectiveTopic.includes('Tích phân')) {
-      effectiveTopic = getDefaultTopicForGrade('11');
+  // Safeguard against Grade 12 leakage when grade is 11 or 10 (for Math only)
+  if (isMathSubject) {
+    if (effectiveGrade === '11') {
+      if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Khảo sát') || effectiveTopic.includes('Tích phân')) {
+        effectiveTopic = getDefaultTopicForGrade('11');
+      }
+    } else if (effectiveGrade === '10') {
+      if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Khảo sát') || effectiveTopic.includes('Tích phân')) {
+        effectiveTopic = getDefaultTopicForGrade('10');
+      }
     }
-  } else if (effectiveGrade === '10') {
-    if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Khảo sát') || effectiveTopic.includes('Tích phân')) {
-      effectiveTopic = getDefaultTopicForGrade('10');
-    }
+  } else if (!effectiveTopic) {
+    effectiveTopic = `Ôn tập môn ${effectiveSubject} lớp ${effectiveGrade}`;
   }
 
   try {
@@ -66,9 +73,10 @@ export async function generateExamByPrompt(params: PromptExamRequest): Promise<E
       body: JSON.stringify({
         mode: 'prompt',
         grade: effectiveGrade,
+        subject: effectiveSubject,
         topic: effectiveTopic,
         textbook: params.textbook || 'Kết Nối Tri Thức Với Cuộc Sống',
-        difficulty: params.difficulty || `Đề thi chuẩn cấu trúc tốt nghiệp THPT Lớp ${effectiveGrade}`,
+        difficulty: params.difficulty || `Đề ôn tập / kiểm tra chuẩn GDPT 2018 môn ${effectiveSubject} Lớp ${effectiveGrade}`,
         promptCustom: params.promptCustom || '',
         part3Type: params.part3Type || 'short_answer',
         partsStructure: params.partsStructure || '3_parts',
@@ -82,27 +90,31 @@ export async function generateExamByPrompt(params: PromptExamRequest): Promise<E
       const exam: Exam = data.exam || data;
       if (exam && Array.isArray(exam.multipleChoice) && exam.multipleChoice.length > 0) {
         exam.grade = effectiveGrade;
-        if (effectiveGrade === '11') {
-          if (exam.title.includes('LỚP 12') || exam.title.includes('Lớp 12')) {
-            exam.title = exam.title.replace(/LỚP\s*12/gi, 'LỚP 11').replace(/Lớp\s*12/gi, 'Lớp 11');
-          }
-          if (!exam.title.toUpperCase().includes('LỚP 11')) {
-            exam.title = `ĐỀ KIỂM TRA TOÁN LỚP 11 - ${(effectiveTopic || 'GDPT 2018').toUpperCase()}`;
-          }
-          if (!exam.examCode || exam.examCode.startsWith('TOAN12') || exam.examCode.startsWith('TOAN10')) {
-            exam.examCode = `TOAN11-${Math.floor(100 + Math.random() * 900)}`;
-          }
-        } else if (effectiveGrade === '10') {
-          if (exam.title.includes('LỚP 12') || exam.title.includes('Lớp 12')) {
-            exam.title = exam.title.replace(/LỚP\s*12/gi, 'LỚP 10').replace(/Lớp\s*12/gi, 'Lớp 10');
-          }
-          if (!exam.examCode || exam.examCode.startsWith('TOAN12')) {
-            exam.examCode = `TOAN10-${Math.floor(100 + Math.random() * 900)}`;
+        exam.subject = effectiveSubject;
+        if (isMathSubject) {
+          if (effectiveGrade === '11') {
+            if (exam.title.includes('LỚP 12') || exam.title.includes('Lớp 12')) {
+              exam.title = exam.title.replace(/LỚP\s*12/gi, 'LỚP 11').replace(/Lớp\s*12/gi, 'Lớp 11');
+            }
+            if (!exam.title.toUpperCase().includes('LỚP 11')) {
+              exam.title = `ĐỀ KIỂM TRA TOÁN LỚP 11 - ${(effectiveTopic || 'GDPT 2018').toUpperCase()}`;
+            }
+            if (!exam.examCode || exam.examCode.startsWith('TOAN12') || exam.examCode.startsWith('TOAN10')) {
+              exam.examCode = `TOAN11-${Math.floor(100 + Math.random() * 900)}`;
+            }
+          } else if (effectiveGrade === '10') {
+            if (exam.title.includes('LỚP 12') || exam.title.includes('Lớp 12')) {
+              exam.title = exam.title.replace(/LỚP\s*12/gi, 'LỚP 10').replace(/Lớp\s*12/gi, 'Lớp 10');
+            }
+            if (!exam.examCode || exam.examCode.startsWith('TOAN12')) {
+              exam.examCode = `TOAN10-${Math.floor(100 + Math.random() * 900)}`;
+            }
           }
         }
 
         return {
           ...exam,
+          subject: effectiveSubject,
           id: `exam-${Date.now()}`,
           createdAt: new Date().toISOString().split('T')[0],
         };
@@ -115,6 +127,7 @@ export async function generateExamByPrompt(params: PromptExamRequest): Promise<E
   // Graceful fallback: Build a complete authentic standard exam
   return buildStandardGdptExam({
     grade: effectiveGrade,
+    subject: effectiveSubject,
     topic: effectiveTopic,
     textbook: params.textbook,
     part3Type: params.part3Type,

@@ -1725,7 +1725,7 @@ Câu 1. Cho hình chóp tứ giác đều $S.ABCD$ có cạnh đáy bằng $4$, 
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
                   <div>
                     <span className="text-[11px] font-bold tracking-wider uppercase text-sky-400">
-                      Phòng Thi Trực Tuyến Đã Kích Hoạt
+                      Đề Ôn Tập & Kiểm Tra Đã Kích Hoạt
                     </span>
                     <h3 className="text-xl font-black text-white mt-0.5 tracking-tight">
                       {currentExam.title}

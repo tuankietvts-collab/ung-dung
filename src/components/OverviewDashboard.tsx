@@ -90,7 +90,7 @@ export const OverviewDashboard: React.FC<OverviewDashboardProps> = ({
               className="px-4 py-2.5 rounded-xl bg-indigo-600/60 hover:bg-indigo-600 text-white border border-white/20 font-black text-xs transition-all flex items-center gap-2 cursor-pointer active:scale-95"
             >
               <GraduationCap className="w-4 h-4 text-amber-300" />
-              <span>Vào Phòng Thi Trực Tuyến</span>
+              <span>Vào Đề Ôn Tập</span>
             </button>
           </div>
         </div>

@@ -2,6 +2,7 @@ import { Exam, MultipleChoiceQuestion, TrueFalseQuestion, EssayQuestion, ExamMat
 
 export interface StandardExamBuildOptions {
   grade: '10' | '11' | '12' | string;
+  subject?: string;
   topic?: string;
   textbook?: string;
   part3Type?: 'short_answer' | 'essay';
@@ -74,6 +75,23 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
   const randomSuffix = Math.floor(100 + Math.random() * 900);
   const userTopic = options.topic || '';
 
+  const effectiveSubject = (options.subject || 'Toán học').trim() || 'Toán học';
+  const isMathSubject = /^to[aá]n(\s*h[oọ]c)?$/i.test(effectiveSubject);
+  if (!isMathSubject) {
+    const nonMathBase = buildNonMathSubjectExam(
+      effectiveSubject,
+      gradeStr || '12',
+      part3Type,
+      textbook,
+      randomSuffix,
+      userTopic
+    );
+    return {
+      ...applyPartsStructure(nonMathBase, partsStructure, options.matrix, part3Type),
+      subject: effectiveSubject,
+    };
+  }
+
   let baseExam: Exam;
   if (effectiveGrade === '11') {
     baseExam = buildGrade11Exam(isMidterm1, isFinal1, isMidterm2, part3Type, textbook, randomSuffix, fileName, userTopic);
@@ -85,7 +103,11 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
     baseExam = buildGrade12Exam(part3Type, textbook, randomSuffix, fileName, userTopic);
   }
 
-  return applyPartsStructure(baseExam, partsStructure, options.matrix, part3Type);
+  const built = applyPartsStructure(baseExam, partsStructure, options.matrix, part3Type);
+  return {
+    ...built,
+    subject: 'Toán học',
+  };
 }
 
 function buildGrade11Exam(
@@ -1516,3 +1538,300 @@ export function applyPartsStructure(
     part4: [],
   };
 }
+
+function buildNonMathSubjectExam(
+  subject: string,
+  grade: string,
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  topic: string
+): Exam {
+  const sLower = subject.toLowerCase();
+  const cleanTopic = topic?.trim() || `Ôn tập tổng hợp môn ${subject}`;
+  const prefix = sLower.includes('vật')
+    ? 'LY'
+    : sLower.includes('hóa')
+    ? 'HOA'
+    : sLower.includes('sinh')
+    ? 'SINH'
+    : sLower.includes('anh')
+    ? 'ANH'
+    : sLower.includes('văn')
+    ? 'VAN'
+    : sLower.includes('sử')
+    ? 'SU'
+    : sLower.includes('địa')
+    ? 'DIA'
+    : sLower.includes('tin')
+    ? 'TIN'
+    : 'ONTAP';
+  const examCode = `${prefix}${grade}-${suffix}`;
+  const examTitle = `ĐỀ ÔN TẬP MÔN ${subject.toUpperCase()} LỚP ${grade} - ${cleanTopic.toUpperCase()}`;
+
+  const bankBySubject = (): {
+    mc: MultipleChoiceQuestion[];
+    tf: TrueFalseQuestion[];
+    es: EssayQuestion[];
+  } => {
+    if (sLower.includes('vật')) {
+      return {
+        mc: [
+          {
+            id: 'mc_1',
+            question: 'Trong dao động điều hòa với phương trình $x = A\\cos(\\omega t + \\varphi)$, đại lượng nào sau đây luôn dương?',
+            options: ['A. Biên độ $A$', 'B. Li độ $x$', 'C. Vận tốc $v$', 'D. Pha ban đầu $\\varphi$'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Biên độ dao động $A > 0$ đặc trưng cho độ lệch cực đại so với vị trí cân bằng.',
+          },
+          {
+            id: 'mc_2',
+            question: 'Chu kì dao động nhỏ của con lắc đơn chiều dài $\\ell$ tại nơi có gia tốc trọng trường $g$ là:',
+            options: ['A. $T = 2\\pi\\sqrt{\\frac{\\ell}{g}}$', 'B. $T = 2\\pi\\sqrt{\\frac{g}{\\ell}}$', 'C. $T = \\frac{1}{2\\pi}\\sqrt{\\frac{g}{\\ell}}$', 'D. $T = \\pi\\sqrt{\\frac{\\ell}{g}}$'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Công thức chu kì con lắc đơn: $T = 2\\pi\\sqrt{\\ell / g}$.',
+          },
+          {
+            id: 'mc_3',
+            question: 'Sóng cơ truyền được trong các môi trường nào sau đây?',
+            options: ['A. Rắn, lỏng, khí', 'B. Chỉ chất rắn và chân không', 'C. Rắn, lỏng, chân không', 'D. Chỉ chất khí và lỏng'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Sóng cơ không truyền được trong chân không.',
+          },
+          {
+            id: 'mc_4',
+            question: 'Đơn vị của cường độ điện trường trong hệ SI là:',
+            options: ['A. $\\mathrm{V/m}$', 'B. $\\mathrm{C}$', 'C. $\\mathrm{J}$', 'D. $\\mathrm{W}$'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Cường độ điện trường $E = F/q$ hay $U/d$ có đơn vị là Vôn trên mét ($\\mathrm{V/m}$).',
+          },
+        ],
+        tf: [
+          {
+            id: 'tf_1',
+            prompt: 'Một vật dao động điều hòa với phương trình $x = 5\\cos(4\\pi t)\\,(\\mathrm{cm})$. Xét các khẳng định sau:',
+            pointsPerSub: 0.25,
+            items: [
+              { key: 'a', statement: 'Biên độ dao động của vật là $5\\,\\mathrm{cm}$.', isCorrect: true },
+              { key: 'b', statement: 'Tần số góc của dao động là $4\\pi\\,\\mathrm{rad/s}$.', isCorrect: true },
+              { key: 'c', statement: 'Chu kì dao động của vật bằng $2\\,\\mathrm{s}$.', isCorrect: false },
+              { key: 'd', statement: 'Tốc độ cực đại của vật là $20\\pi\\,\\mathrm{cm/s}$.', isCorrect: true },
+            ],
+          },
+        ],
+        es: [
+          {
+            id: 'short_1',
+            type: part3Type === 'short_answer' ? 'short_answer' : 'essay',
+            question: 'Một sóng cơ có tần số $25\\,\\mathrm{Hz}$ truyền với tốc độ $10\\,\\mathrm{m/s}$. Bước sóng của sóng này tính theo mét là bao nhiêu?',
+            maxPoints: 1.0,
+            shortAnswerKey: '0.4',
+            rubric: [{ step: 'Bước 1', description: '$\\lambda = v / f = 10 / 25 = 0.4\\,\\mathrm{m}$.', points: 1.0 }],
+          },
+        ],
+      };
+    }
+
+    if (sLower.includes('hóa')) {
+      return {
+        mc: [
+          {
+            id: 'mc_1',
+            question: 'Công thức tổng quát của este no, đơn chức, mạch hở là:',
+            options: ['A. $\\mathrm{C}_n\\mathrm{H}_{2n}\\mathrm{O}_2\\,(n \\ge 2)$', 'B. $\\mathrm{C}_n\\mathrm{H}_{2n+2}\\mathrm{O}_2\\,(n \\ge 2)$', 'C. $\\mathrm{C}_n\\mathrm{H}_{2n-2}\\mathrm{O}_2\\,(n \\ge 2)$', 'D. $\\mathrm{C}_n\\mathrm{H}_{2n}\\mathrm{O}\\,(n \\ge 2)$'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Este no, đơn chức, mạch hở có dạng $\\mathrm{C}_n\\mathrm{H}_{2n}\\mathrm{O}_2$ với $n \\ge 2$.',
+          },
+          {
+            id: 'mc_2',
+            question: 'Kim loại nào sau đây có tính dẫn điện tốt nhất ở điều kiện thường?',
+            options: ['A. $\\mathrm{Ag}$', 'B. $\\mathrm{Cu}$', 'C. $\\mathrm{Au}$', 'D. $\\mathrm{Al}$'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Thứ tự dẫn điện giảm dần: $\\mathrm{Ag > Cu > Au > Al > Fe}$.',
+          },
+          {
+            id: 'mc_3',
+            question: 'Dung dịch làm quỳ tím hóa xanh là:',
+            options: ['A. Metylamin ($\\mathrm{CH_3NH_2}$)', 'B. Anilin ($\\mathrm{C_6H_5NH_2}$)', 'C. Axit axetic', 'D. Glucozơ'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Metylamin có tính bazơ mạnh hơn amoniac nên làm xanh quỳ tím.',
+          },
+        ],
+        tf: [
+          {
+            id: 'tf_1',
+            prompt: 'Xét tính chất hóa học của hợp chất etyl axetat ($\\mathrm{CH_3COOC_2H_5}$):',
+            pointsPerSub: 0.25,
+            items: [
+              { key: 'a', statement: 'Etyl axetat ít tan trong nước và có mùi thơm dễ chịu.', isCorrect: true },
+              { key: 'b', statement: 'Thủy phân hoàn toàn etyl axetat trong dung dịch $\\mathrm{NaOH}$ thu được muối $\\mathrm{CH_3COONa}$.', isCorrect: true },
+              { key: 'c', statement: 'Phản ứng este hóa giữa $\\mathrm{CH_3COOH}$ và $\\mathrm{C_2H_5OH}$ là phản ứng một chiều.', isCorrect: false },
+              { key: 'd', statement: 'Phân tử khối của etyl axetat là $88\\,\\mathrm{amu}$.', isCorrect: true },
+            ],
+          },
+        ],
+        es: [
+          {
+            id: 'short_1',
+            type: part3Type === 'short_answer' ? 'short_answer' : 'essay',
+            question: 'Cho $8.8\\,\\mathrm{gam}$ etyl axetat tác dụng vừa đủ với dung dịch $\\mathrm{NaOH}$ đun nóng. Khối lượng muối $\\mathrm{CH_3COONa}$ thu được là bao nhiêu gam?',
+            maxPoints: 1.0,
+            shortAnswerKey: '8.2',
+            rubric: [{ step: 'Bước 1', description: '$n_{\\text{este}} = 8.8 / 88 = 0.1\\,\\mathrm{mol} \\implies m_{\\mathrm{CH_3COONa}} = 0.1 \\times 82 = 8.2\\,\\mathrm{g}$.', points: 1.0 }],
+          },
+        ],
+      };
+    }
+
+    if (sLower.includes('anh')) {
+      return {
+        mc: [
+          {
+            id: 'mc_1',
+            question: 'Choose the word whose underlined part differs from the other three in pronunciation: **A.** book<u>s</u> **B.** pen<u>s</u> **C.** bag<u>s</u> **D.** ruler<u>s</u>',
+            options: ['A. books', 'B. pens', 'C. bags', 'D. rulers'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Ending "-s" in "books" is pronounced /s/, while the others are /z/.',
+          },
+          {
+            id: 'mc_2',
+            question: 'By the time we arrived at the station, the train ______ already.',
+            options: ['A. had left', 'B. leaves', 'C. is leaving', 'D. will leave'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Past perfect tense ("had left") describes an action completed before another past event.',
+          },
+          {
+            id: 'mc_3',
+            question: 'If she ______ harder, she would pass the final examination easily.',
+            options: ['A. studied', 'B. studies', 'C. will study', 'D. has studied'],
+            correctAnswer: 'A',
+            points: 0.5,
+            explanation: 'Second conditional uses past simple in the "if" clause.',
+          },
+        ],
+        tf: [
+          {
+            id: 'tf_1',
+            prompt: 'Read the short statement: "Renewable energy sources such as solar and wind power help reduce greenhouse gas emissions and protect our planet." Decide whether the following statements are True or False:',
+            pointsPerSub: 0.25,
+            items: [
+              { key: 'a', statement: 'Solar and wind power are examples of renewable energy.', isCorrect: true },
+              { key: 'b', statement: 'Renewable energy increases greenhouse gas emissions.', isCorrect: false },
+              { key: 'c', statement: 'Using clean energy helps protect the Earth.', isCorrect: true },
+              { key: 'd', statement: 'Coal is mentioned in the sentence as a renewable source.', isCorrect: false },
+            ],
+          },
+        ],
+        es: [
+          {
+            id: 'short_1',
+            type: part3Type === 'short_answer' ? 'short_answer' : 'essay',
+            question: 'Fill in the blank with ONE suitable word: "English is spoken ______ millions of people all over the world."',
+            maxPoints: 1.0,
+            shortAnswerKey: 'by',
+            rubric: [{ step: 'Step 1', description: 'Passive voice requires preposition "by".', points: 1.0 }],
+          },
+        ],
+      };
+    }
+
+    return {
+      mc: [
+        {
+          id: 'mc_1',
+          question: `Câu hỏi trọng tâm thuộc chuyên đề "${cleanTopic}" (môn ${subject} lớp ${grade}): Nội dung cốt lõi cần nắm vững khi ôn tập là gì?`,
+          options: [
+            'A. Hệ thống hóa khái niệm cơ bản và phương pháp giải quyết vấn đề theo chương trình GDPT 2018',
+            'B. Chỉ học thuộc lòng máy móc không cần vận dụng thực tiễn',
+            'C. Bỏ qua kiến thức nền tảng của bài học trong SGK',
+            'D. Không cần liên hệ với nội dung các bài cùng chương',
+          ],
+          correctAnswer: 'A',
+          points: 0.5,
+          explanation: `Theo định hướng GDPT 2018 môn ${subject}, học sinh cần nắm chắc khái niệm cốt lõi và biết vận dụng giải quyết tình huống thực tiễn.`,
+        },
+        {
+          id: 'mc_2',
+          question: `Khi phân tích bài tập thuộc nội dung "${cleanTopic}" (${subject} ${grade}), bước tiếp cận chuẩn xác đầu tiên là:`,
+          options: [
+            'A. Đọc kỹ đề bài, xác định dữ kiện giả thiết và yêu cầu cần giải quyết',
+            'B. Đoán ngẫu nhiên đáp án mà không kiểm chứng',
+            'C. Áp dụng công thức của chuyên đề khác không liên quan',
+            'D. Bỏ qua các điều kiện ràng buộc của đề bài',
+          ],
+          correctAnswer: 'A',
+          points: 0.5,
+          explanation: 'Xác định đúng giả thiết và yêu cầu trọng tâm giúp lựa chọn phương pháp làm bài chính xác.',
+        },
+        {
+          id: 'mc_3',
+          question: `Trong chương trình ${subject} lớp ${grade} (${textbook}), việc ôn tập theo từng bài và tổng hợp chương giúp học sinh:`,
+          options: [
+            'A. Kết nối logic kiến thức, nâng cao năng lực tự học và sẵn sàng cho kỳ thi giữa kỳ, cuối kỳ',
+            'B. Làm giảm sự tập trung vào nội dung chính',
+            'C. Không có tác dụng đối với bài kiểm tra định kỳ',
+            'D. Chỉ áp dụng cho một câu hỏi duy nhất',
+          ],
+          correctAnswer: 'A',
+          points: 0.5,
+          explanation: 'Ôn tập có hệ thống theo bài và chương giúp củng cố vững chắc kiến thức toàn diện.',
+        },
+      ],
+      tf: [
+        {
+          id: 'tf_1',
+          prompt: `Đánh giá nhận định ôn tập về chủ đề "${cleanTopic}" môn ${subject} lớp ${grade}:`,
+          pointsPerSub: 0.25,
+          items: [
+            { key: 'a', statement: `Nội dung ôn tập bám sát chuẩn kiến thức, kỹ năng môn ${subject} lớp ${grade}.`, isCorrect: true },
+            { key: 'b', statement: 'Học sinh cần đọc kỹ yêu cầu câu hỏi và giải thích rõ ràng khi làm bài tự luận/trả lời ngắn.', isCorrect: true },
+            { key: 'c', statement: 'Kiến thức các bài trong cùng một chương hoàn toàn tách rời, không liên hệ với nhau.', isCorrect: false },
+            { key: 'd', statement: 'Luyện tập thường xuyên qua ngân hàng câu hỏi giúp cải thiện tốc độ và độ chính xác.', isCorrect: true },
+          ],
+        },
+      ],
+      es: [
+        {
+          id: 'essay_1',
+          type: 'essay',
+          question: `Trình bày tóm tắt các ý trọng tâm của chuyên đề "${cleanTopic}" trong chương trình ${subject} lớp ${grade} và nêu một ví dụ minh họa cụ thể.`,
+          maxPoints: 2.0,
+          shortAnswerKey: cleanTopic,
+          rubric: [
+            { step: 'Ý 1 (1.0 điểm)', description: `Nêu đúng các nội dung, khái niệm hoặc quy luật trọng tâm của chuyên đề ${cleanTopic}.`, points: 1.0 },
+            { step: 'Ý 2 (1.0 điểm)', description: 'Trình bày ví dụ minh họa hợp lý, lập luận rõ ràng theo chuẩn SGK.', points: 1.0 },
+          ],
+        },
+      ],
+    };
+  };
+
+  const bank = bankBySubject();
+  return {
+    id: `exam-${Date.now()}`,
+    title: examTitle,
+    examCode,
+    subject,
+    grade,
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: cleanTopic,
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice: bank.mc,
+    trueFalseQuestions: bank.tf,
+    essays: bank.es,
+    part4: bank.es,
+  };
+}
+

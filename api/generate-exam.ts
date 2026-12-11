@@ -24,6 +24,7 @@ export default async function handler(req: any, res: any) {
     const {
       mode = 'prompt',
       grade = '11',
+      subject = 'Toán học',
       topic = 'Lượng giác, Cấp số cộng/nhân, Giới hạn & Hình không gian',
       textbook = 'Kết Nối Tri Thức Với Cuộc Sống',
       part3Type = 'short_answer',
@@ -39,6 +40,18 @@ export default async function handler(req: any, res: any) {
       originalExam,
       extractedText = '',
     } = req.body || {};
+
+    const effectiveSubject = String(subject || 'Toán học').trim() || 'Toán học';
+    const isMathSubject = /^to[aá]n(\s*h[oọ]c)?$/i.test(effectiveSubject);
+    const subjectCodePrefix = isMathSubject
+      ? 'TOAN'
+      : effectiveSubject
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/gi, 'd')
+          .replace(/[^a-zA-Z0-9]/g, '')
+          .toUpperCase()
+          .slice(0, 6) || 'ONTAP';
 
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) {
@@ -108,42 +121,43 @@ export default async function handler(req: any, res: any) {
       p4Target = numOr(matrix?.part4?.totalQuestions, 2);
     }
 
-    const systemInstruction = `Bạn là chuyên gia khảo thí và ra đề thi môn Toán cấp 3 theo chuẩn GDPT 2018 của Bộ GD&ĐT Việt Nam.
-CÔNG THỨC TOÁN HỌC: Bắt buộc viết bằng LaTeX chuẩn và bọc trong dấu đô la đơn $...$ (ví dụ: $f(x) = x^2 - 4x + 3$).
+    const systemInstruction = `Bạn là chuyên gia khảo thí và ra đề thi môn ${effectiveSubject} theo chuẩn GDPT 2018 của Bộ GD&ĐT Việt Nam.
+${isMathSubject ? 'CÔNG THỨC TOÁN HỌC: Bắt buộc viết bằng LaTeX chuẩn và bọc trong dấu đô la đơn $...$ (ví dụ: $f(x) = x^2 - 4x + 3$).' : 'Nếu có công thức khoa học/toán học, hãy viết bằng LaTeX chuẩn $...$.'}
 CHỈ TRẢ VỀ DUY NHẤT 1 CHUỖI JSON HỢP LỆ THEO SCHEMA YÊU CẦU. Không dùng markdown \`\`\`json.`;
 
     let userPrompt = '';
 
     if (mode === 'matrix') {
-      userPrompt = `NHIỆM VỤ: Đọc kỹ toàn bộ nội dung file "${matrixFileName || 'Ma trận / Đề cương'}" và chủ đề "${topic}" để tạo đề thi Toán Lớp ${grade}.
+      userPrompt = `NHIỆM VỤ: Đọc kỹ toàn bộ nội dung file "${matrixFileName || 'Ma trận / Đề cương'}" và chủ đề "${topic}" để tạo đề thi môn ${effectiveSubject} Lớp ${grade}.
 CHÚ Ý ĐẶC BIỆT: Nếu file tải lên là ĐỀ CƯƠNG ÔN TẬP của một chuyên đề riêng (ví dụ: Hình học không gian Oxyz), 100% CÂU HỎI PHẢI NẰM TRONG ĐỀ CƯƠNG ĐÓ — TUYỆT ĐỐI KHÔNG ra câu hỏi của chuyên đề khác không có trong đề cương!
 ${matrix?.detailedTopics ? `\nChi tiết nội dung từ file:\n${matrix.detailedTopics}` : ''}
 Cấu trúc bắt buộc (${effectiveStructure}):
 - Phần I (multipleChoice): Đúng ${mcTarget} câu trắc nghiệm 4 lựa chọn (A, B, C, D).
 - Phần II (trueFalseQuestions): Đúng ${tfTarget} câu đúng/sai (mỗi câu 4 ý a, b, c, d).
-- Phần III (part3): Đúng ${p3Target} câu ${part3Type === 'short_answer' ? 'trả lời ngắn (MỖI CÂU CHỈ HỎI 1 ĐÁP SỐ CON SỐ DUY NHẤT vào shortAnswerKey)' : 'tự luận kèm rubric'}.
+- Phần III (part3): Đúng ${p3Target} câu ${part3Type === 'short_answer' ? 'trả lời ngắn' : 'tự luận kèm rubric'}.
 - Phần IV (part4): Đúng ${p4Target} câu tự luận giải chi tiết kèm rubric.
 ${fullExtractedText ? `\n=== NỘI DUNG TỪ FILE ===\n${fullExtractedText.slice(0, 12000)}` : ''}`;
     } else if (mode === 'recreate') {
-      userPrompt = `NHIỆM VỤ: Đọc kỹ tài liệu "${examFileName || 'Tài liệu gốc'}" (Chủ đề: "${topic}"):
+      userPrompt = `NHIỆM VỤ: Đọc kỹ tài liệu "${examFileName || 'Tài liệu gốc'}" (Môn ${effectiveSubject}, Chủ đề: "${topic}"):
 - Nếu tài liệu là ĐỀ THI CÓ SẴN các câu hỏi A, B, C, D: Trích xuất đúng 100% các câu hỏi, công thức và đáp án của đề gốc.
-- Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP / DANH SÁCH KIẾN THỨC & DẠNG BÀI (ví dụ Đề cương Hình học Oxyz): Hãy SOẠN MỚI một bộ đề thi chuẩn GDPT 2018 (12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, ${part3Type === 'short_answer' ? '6 câu trả lời ngắn' : '2 câu tự luận'}) BÁM SÁT 100% NỘI DUNG VÀ CHỦ ĐỀ TRONG ĐỀ CƯƠNG ĐÓ. Tuyệt đối không đưa chuyên đề ngoài đề cương vào đề!
+- Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP / DANH SÁCH KIẾN THỨC & DẠNG BÀI: Hãy SOẠN MỚI một bộ đề thi chuẩn GDPT 2018 BÁM SÁT 100% NỘI DUNG VÀ CHỦ ĐỀ TRONG ĐỀ CƯƠNG ĐÓ. Tuyệt đối không đưa chuyên đề ngoài đề cương vào đề!
 ${fullExtractedText ? `\n=== NỘI DUNG FILE ===\n${fullExtractedText.slice(0, 12000)}` : ''}
 ${originalExam ? `\n=== ĐỀ GỐC TRƯỚC ĐÓ ===\n${JSON.stringify(originalExam, null, 2)}` : ''}`;
     } else {
-      userPrompt = `NHIỆM VỤ: Tạo đề thi môn Toán Lớp ${grade}.
+      userPrompt = `NHIỆM VỤ: Tạo đề thi / ôn tập môn ${effectiveSubject} Lớp ${grade}.
 Chủ đề: "${topic}".
 Bộ sách giáo khoa: "${textbook}".
 Yêu cầu cụ thể của giáo viên: "${promptCustom || 'Chuẩn cấu trúc kỳ thi tốt nghiệp THPT theo chương trình GDPT 2018'}".
-Cấu trúc (${effectiveStructure}): Phần I (${mcTarget} câu TN 4 lựa chọn), Phần II (${tfTarget} câu Đúng/Sai), Phần III (${p3Target} câu ${part3Type === 'short_answer' ? 'Trả lời ngắn chỉ điền 1 con số' : 'Tự luận'}), Phần IV (${p4Target} câu Tự luận).`;
+Cấu trúc (${effectiveStructure}): Phần I (${mcTarget} câu TN 4 lựa chọn), Phần II (${tfTarget} câu Đúng/Sai), Phần III (${p3Target} câu ${part3Type === 'short_answer' ? 'Trả lời ngắn' : 'Tự luận'}), Phần IV (${p4Target} câu Tự luận).`;
     }
 
     userPrompt += `\n
 ĐỊNH DẠNG JSON ĐẦU RA BẮT BUỘC:
 {
-  "title": "${mode === 'recreate' ? 'ĐỀ KIỂM TRA TỪ TÀI LIỆU' : 'ĐỀ KIỂM TRA MÔN TOÁN'} LỚP ${grade} - ${(topic || 'GDPT 2018').toUpperCase()}",
-  "examCode": "${mode === 'recreate' ? 'TAITAO' : 'TOAN'}${grade}-${Math.floor(100 + Math.random() * 900)}",
+  "title": "${mode === 'recreate' ? 'ĐỀ KIỂM TRA TỪ TÀI LIỆU' : `ĐỀ ÔN TẬP MÔN ${effectiveSubject.toUpperCase()}`} LỚP ${grade} - ${(topic || 'GDPT 2018').toUpperCase()}",
+  "examCode": "${mode === 'recreate' ? 'TAITAO' : subjectCodePrefix}${grade}-${Math.floor(100 + Math.random() * 900)}",
   "grade": "${grade}",
+  "subject": "${effectiveSubject}",
   "durationMinutes": 45,
   "totalPoints": 10,
   "textbook": "${textbook}",

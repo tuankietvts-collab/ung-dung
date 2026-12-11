@@ -16,14 +16,19 @@ import {
   AlertCircle,
   ChevronRight,
   ArrowLeft,
-  Trophy
+  Trophy,
+  Award,
+  Bell,
+  Star
 } from 'lucide-react';
 import {
   AppUser,
   Exam,
   HomeworkAssignment,
   HomeworkAttachment,
-  HomeworkSubmission
+  HomeworkSubmission,
+  StudentBonusPointRecord,
+  StudentReminder
 } from '../types/exam';
 import { compressHomeworkFile, gradeHomeworkApi } from '../services/api';
 import { MathRenderer } from './MathRenderer';
@@ -39,6 +44,9 @@ interface StudentHomeworkViewProps {
   homeworks: HomeworkAssignment[];
   homeworkSubmissions: HomeworkSubmission[];
   onSaveSubmission: (sub: HomeworkSubmission) => Promise<void>;
+  bonusPoints?: StudentBonusPointRecord[];
+  reminders?: StudentReminder[];
+  onAcknowledgeReminder?: (reminder: StudentReminder) => Promise<void>;
 }
 
 export const StudentHomeworkView: React.FC<StudentHomeworkViewProps> = ({
@@ -50,7 +58,11 @@ export const StudentHomeworkView: React.FC<StudentHomeworkViewProps> = ({
   homeworks,
   homeworkSubmissions,
   onSaveSubmission,
+  bonusPoints = [],
+  reminders = [],
+  onAcknowledgeReminder,
 }) => {
+  const [showBonusHistory, setShowBonusHistory] = useState(false);
   const [selectedHomeworkId, setSelectedHomeworkId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<HomeworkAttachment[]>([]);
   const [studentNote, setStudentNote] = useState('');
@@ -96,6 +108,43 @@ export const StudentHomeworkView: React.FC<StudentHomeworkViewProps> = ({
   };
 
   const myExistingSub = selectedHomework ? getMySubmissionForHomework(selectedHomework.id) : undefined;
+
+  const cleanMyName = (studentName || currentUser?.fullName || '').trim().toLowerCase();
+  const cleanMyId = (studentId || currentUser?.sbd || currentUser?.username || '').trim().toLowerCase();
+
+  const matchesMe = (sId?: string, sName?: string, sClass?: string) => {
+    const idOk = cleanMyId && sId && sId.trim().toLowerCase() === cleanMyId;
+    const nameOk = cleanMyName && sName && sName.trim().toLowerCase() === cleanMyName;
+    if (!idOk && !nameOk) return false;
+    if (normStudentClass && sClass) {
+      const clsNorm = sClass.trim().toUpperCase().replace(/^LỚP\s+/i, '');
+      if (clsNorm && clsNorm !== normStudentClass) return false;
+    }
+    return true;
+  };
+
+  const myBonusRecords = useMemo(
+    () =>
+      bonusPoints
+        .filter((b) => matchesMe(b.studentId, b.studentName, b.className))
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [bonusPoints, cleanMyId, cleanMyName, normStudentClass]
+  );
+
+  const totalBonusPoints = useMemo(
+    () => Math.round(myBonusRecords.reduce((sum, b) => sum + (Number(b.points) || 0), 0) * 100) / 100,
+    [myBonusRecords]
+  );
+
+  const myReminders = useMemo(
+    () =>
+      reminders
+        .filter((r) => matchesMe(r.studentId, r.studentName, r.className))
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()),
+    [reminders, cleanMyId, cleanMyName, normStudentClass]
+  );
+
+  const unreadReminders = useMemo(() => myReminders.filter((r) => r.status === 'unread'), [myReminders]);
 
   const handleOpenHomework = (hw: HomeworkAssignment) => {
     setSelectedHomeworkId(hw.id);
@@ -599,21 +648,180 @@ export const StudentHomeworkView: React.FC<StudentHomeworkViewProps> = ({
 
   // List View of Assigned Homework
   return (
-    <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div>
-          <h2 className="text-lg sm:text-xl font-black text-slate-900 flex items-center gap-2">
-            <Sparkles className="w-5 h-5 text-indigo-600" />
-            <span>Bài Tập Về Nhà & Chấm Ảnh Bài Làm Tự Động AI</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Chụp ảnh bài làm / bài kiểm tra giấy để nộp lên ứng dụng hoặc gửi qua Email và nhận kết quả + nhận xét chi tiết từ AI.
-          </p>
+    <div className="space-y-4">
+      {/* Bonus Points & Teacher Reminders Section */}
+      {(myBonusRecords.length > 0 || myReminders.length > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Bonus Points Card */}
+          <div className="bg-gradient-to-br from-amber-50 via-white to-orange-50/70 p-5 rounded-3xl border border-amber-200 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-amber-500 text-white flex items-center justify-center shadow-sm">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-700">
+                    Điểm Thưởng Tích Lũy
+                  </div>
+                  <div className="text-2xl font-black text-amber-900">
+                    +{totalBonusPoints} điểm{' '}
+                    <span className="text-xs font-bold text-amber-700">({myBonusRecords.length} lần thưởng)</span>
+                  </div>
+                </div>
+              </div>
+
+              {myBonusRecords.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowBonusHistory((v) => !v)}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-amber-100 border border-amber-200 text-[11px] font-black text-amber-900 cursor-pointer"
+                >
+                  {showBonusHistory ? 'Thu gọn' : 'Xem chi tiết'}
+                </button>
+              )}
+            </div>
+
+            {myBonusRecords.length === 0 ? (
+              <p className="text-xs text-amber-800/80">
+                Hoàn thành bài tập về nhà đúng hạn để nhận điểm thưởng từ thầy/cô nhé!
+              </p>
+            ) : showBonusHistory ? (
+              <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                {myBonusRecords.map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="p-2.5 rounded-xl bg-white border border-amber-200/80 text-xs flex items-start justify-between gap-2"
+                  >
+                    <div>
+                      <div className="font-bold text-slate-900">{rec.reason}</div>
+                      <div className="text-[11px] text-slate-500">
+                        {rec.awardedBy || 'Giáo viên'} • {new Date(rec.createdAt).toLocaleString('vi-VN')}
+                      </div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 font-black shrink-0">
+                      +{rec.points}đ
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-xs text-amber-900 bg-white/80 p-2.5 rounded-xl border border-amber-200/70 flex items-center gap-2">
+                <Star className="w-4 h-4 text-amber-500 shrink-0" />
+                <span className="truncate">
+                  Mới nhất: <b>+{myBonusRecords[0].points}đ</b> — {myBonusRecords[0].reason}
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Teacher Reminders Banner */}
+          <div className="bg-gradient-to-br from-rose-50 via-white to-amber-50/50 p-5 rounded-3xl border border-rose-200 shadow-2xs space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-rose-600 text-white flex items-center justify-center shadow-sm">
+                  <Bell className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-black uppercase tracking-wider text-rose-700">
+                    Nhắc Nhở Nhiệm Vụ Học Tập
+                  </div>
+                  <div className="text-sm font-black text-slate-900">
+                    {unreadReminders.length > 0
+                      ? `Em có ${unreadReminders.length} lời nhắc chưa xác nhận`
+                      : `Tất cả lời nhắc (${myReminders.length}) đã xem`}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {myReminders.length === 0 ? (
+              <p className="text-xs text-slate-600">Chưa có nhắc nhở nào từ giáo viên.</p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {myReminders.slice(0, 5).map((rem) => {
+                  const targetHw = rem.homeworkId
+                    ? relevantHomeworks.find((h) => h.id === rem.homeworkId)
+                    : undefined;
+                  const isRead = rem.status !== 'unread';
+                  return (
+                    <div
+                      key={rem.id}
+                      className={`p-3 rounded-2xl border text-xs space-y-1.5 ${
+                        isRead
+                          ? 'bg-slate-50 border-slate-200 text-slate-600'
+                          : 'bg-white border-rose-300 text-slate-900 shadow-2xs'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="font-black text-rose-800">
+                          {rem.homeworkTitle || 'Nhắc nhở làm bài tập về nhà'}
+                        </span>
+                        <span className="text-[10px] text-slate-400">
+                          {new Date(rem.createdAt).toLocaleString('vi-VN')}
+                        </span>
+                      </div>
+                      <p className="leading-relaxed">{rem.message}</p>
+                      <div className="flex items-center gap-2 pt-1 flex-wrap">
+                        {targetHw && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!isRead && onAcknowledgeReminder) {
+                                await onAcknowledgeReminder({
+                                  ...rem,
+                                  status: 'acknowledged',
+                                  acknowledgedAt: new Date().toISOString(),
+                                });
+                              }
+                              handleOpenHomework(targetHw);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[11px] cursor-pointer"
+                          >
+                            Làm bài ngay →
+                          </button>
+                        )}
+                        {!isRead && onAcknowledgeReminder ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAcknowledgeReminder({
+                                ...rem,
+                                status: 'acknowledged',
+                                acknowledgedAt: new Date().toISOString(),
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-[11px] cursor-pointer"
+                          >
+                            Đã xem nhắc nhở ✓
+                          </button>
+                        ) : (
+                          <span className="text-[10px] font-bold text-emerald-700">✓ Đã xác nhận</span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
-        <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-black">
-          {relevantHomeworks.length} bài tập
-        </span>
-      </div>
+      )}
+
+      <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h2 className="text-lg sm:text-xl font-black text-slate-900 flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-indigo-600" />
+              <span>Bài Tập Về Nhà & Chấm Ảnh Bài Làm Tự Động AI</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Chụp ảnh bài làm / bài kiểm tra giấy để nộp lên ứng dụng hoặc gửi qua Email và nhận kết quả + nhận xét chi tiết từ AI.
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-black">
+            {relevantHomeworks.length} bài tập
+          </span>
+        </div>
 
       {relevantHomeworks.length === 0 ? (
         <div className="text-center py-10 space-y-2 border-2 border-dashed border-slate-200 rounded-2xl">
@@ -696,6 +904,7 @@ export const StudentHomeworkView: React.FC<StudentHomeworkViewProps> = ({
           })}
         </div>
       )}
+      </div>
     </div>
   );
 };

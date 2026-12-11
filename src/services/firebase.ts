@@ -24,7 +24,7 @@ import {
   orderBy
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile, AppUser, UserRole, GradingCalibrationFeedback, StudentAppeal, HomeworkAssignment, HomeworkSubmission } from '../types/exam';
+import { Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile, AppUser, UserRole, GradingCalibrationFeedback, StudentAppeal, HomeworkAssignment, HomeworkSubmission, StudentBonusPointRecord, StudentReminder, PracticeResource } from '../types/exam';
 import { DEFAULT_SAMPLE_EXAMS } from '../data/defaultExam';
 import { isInvalidStudentName } from './studentRosterParser';
 import { sanitizeExamQuestions } from './examPermuter';
@@ -2749,4 +2749,202 @@ export function subscribeHomeworkSubmissionsFromFirestore(
     }
   );
 }
+
+// ==========================================
+// Student Bonus Points, Homework Reminders & Practice Resources (Đề Ôn tập)
+// ==========================================
+const BONUS_POINTS_COLLECTION = 'student_bonus_points';
+const REMINDERS_COLLECTION = 'student_reminders';
+const PRACTICE_RESOURCES_COLLECTION = 'practice_resources';
+
+const BONUS_POINTS_STORAGE_KEY = 'edumath_bonus_points';
+const REMINDERS_STORAGE_KEY = 'edumath_student_reminders';
+const PRACTICE_RESOURCES_STORAGE_KEY = 'edumath_practice_resources';
+
+export function getStoredBonusPoints(): StudentBonusPointRecord[] {
+  try {
+    const raw = localStorage.getItem(BONUS_POINTS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveBonusPointsLocally(list: StudentBonusPointRecord[]): void {
+  try {
+    localStorage.setItem(BONUS_POINTS_STORAGE_KEY, JSON.stringify(list.slice(0, 500)));
+  } catch {}
+}
+
+export async function saveBonusPointToFirestore(record: StudentBonusPointRecord): Promise<void> {
+  const clean = stripUndefinedDeep(record);
+  const local = getStoredBonusPoints();
+  saveBonusPointsLocally([clean, ...local.filter((r) => r.id !== clean.id)]);
+
+  const path = `${BONUS_POINTS_COLLECTION}/${clean.id}`;
+  try {
+    await setDoc(doc(db, BONUS_POINTS_COLLECTION, clean.id), clean, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBonusPointFromFirestore(bonusId: string): Promise<void> {
+  saveBonusPointsLocally(getStoredBonusPoints().filter((r) => r.id !== bonusId));
+  const path = `${BONUS_POINTS_COLLECTION}/${bonusId}`;
+  try {
+    await deleteDoc(doc(db, BONUS_POINTS_COLLECTION, bonusId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeBonusPointsFromFirestore(
+  onRecords: (records: StudentBonusPointRecord[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  const colRef = collection(db, BONUS_POINTS_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list: StudentBonusPointRecord[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as StudentBonusPointRecord);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      saveBonusPointsLocally(list);
+      onRecords(list);
+    },
+    (error) => {
+      console.warn('Error listening to bonus points, using local cache:', error);
+      onRecords(getStoredBonusPoints());
+      if (onError) onError(error);
+    }
+  );
+}
+
+export function getStoredStudentReminders(): StudentReminder[] {
+  try {
+    const raw = localStorage.getItem(REMINDERS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStudentRemindersLocally(list: StudentReminder[]): void {
+  try {
+    localStorage.setItem(REMINDERS_STORAGE_KEY, JSON.stringify(list.slice(0, 500)));
+  } catch {}
+}
+
+export async function saveStudentReminderToFirestore(reminder: StudentReminder): Promise<void> {
+  const clean = stripUndefinedDeep(reminder);
+  const local = getStoredStudentReminders();
+  saveStudentRemindersLocally([clean, ...local.filter((r) => r.id !== clean.id)]);
+
+  const path = `${REMINDERS_COLLECTION}/${clean.id}`;
+  try {
+    await setDoc(doc(db, REMINDERS_COLLECTION, clean.id), clean, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteStudentReminderFromFirestore(reminderId: string): Promise<void> {
+  saveStudentRemindersLocally(getStoredStudentReminders().filter((r) => r.id !== reminderId));
+  const path = `${REMINDERS_COLLECTION}/${reminderId}`;
+  try {
+    await deleteDoc(doc(db, REMINDERS_COLLECTION, reminderId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeStudentRemindersFromFirestore(
+  onReminders: (reminders: StudentReminder[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  const colRef = collection(db, REMINDERS_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list: StudentReminder[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as StudentReminder);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      saveStudentRemindersLocally(list);
+      onReminders(list);
+    },
+    (error) => {
+      console.warn('Error listening to student reminders, using local cache:', error);
+      onReminders(getStoredStudentReminders());
+      if (onError) onError(error);
+    }
+  );
+}
+
+export function getStoredPracticeResources(): PracticeResource[] {
+  try {
+    const raw = localStorage.getItem(PRACTICE_RESOURCES_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePracticeResourcesLocally(list: PracticeResource[]): void {
+  try {
+    localStorage.setItem(PRACTICE_RESOURCES_STORAGE_KEY, JSON.stringify(list.slice(0, 500)));
+  } catch {}
+}
+
+export async function savePracticeResourceToFirestore(resource: PracticeResource): Promise<void> {
+  const clean = stripUndefinedDeep(resource);
+  const local = getStoredPracticeResources();
+  savePracticeResourcesLocally([clean, ...local.filter((r) => r.id !== clean.id)]);
+
+  const path = `${PRACTICE_RESOURCES_COLLECTION}/${clean.id}`;
+  try {
+    await setDoc(doc(db, PRACTICE_RESOURCES_COLLECTION, clean.id), clean, { merge: true });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePracticeResourceFromFirestore(resourceId: string): Promise<void> {
+  savePracticeResourcesLocally(getStoredPracticeResources().filter((r) => r.id !== resourceId));
+  const path = `${PRACTICE_RESOURCES_COLLECTION}/${resourceId}`;
+  try {
+    await deleteDoc(doc(db, PRACTICE_RESOURCES_COLLECTION, resourceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribePracticeResourcesFromFirestore(
+  onResources: (resources: PracticeResource[]) => void,
+  onError?: (err: any) => void
+): () => void {
+  const colRef = collection(db, PRACTICE_RESOURCES_COLLECTION);
+  return onSnapshot(
+    colRef,
+    (snapshot) => {
+      const list: PracticeResource[] = [];
+      snapshot.forEach((docSnap) => {
+        list.push(docSnap.data() as PracticeResource);
+      });
+      list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      savePracticeResourcesLocally(list);
+      onResources(list);
+    },
+    (error) => {
+      console.warn('Error listening to practice resources, using local cache:', error);
+      onResources(getStoredPracticeResources());
+      if (onError) onError(error);
+    }
+  );
+}
+
 

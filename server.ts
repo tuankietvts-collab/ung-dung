@@ -1198,6 +1198,7 @@ app.post('/api/generate-exam', async (req, res) => {
     const {
       mode = 'prompt', // 'prompt' | 'matrix' | 'recreate'
       grade = '11',
+      subject = 'Toán học',
       topic = 'Lượng giác, Dãy số - Cấp số cộng/nhân, Giới hạn & Hình học không gian',
       textbook = 'Kết Nối Tri Thức Với Cuộc Sống',
       difficulty = 'Đề thi chuẩn cấu trúc tốt nghiệp THPT',
@@ -1213,7 +1214,19 @@ app.post('/api/generate-exam', async (req, res) => {
       examFileName = '',
     } = req.body;
 
-    console.log(`[API /api/generate-exam] Requesting exam mode=${mode}, grade=${grade}, topic=${topic}, partsStructure=${partsStructure}`);
+    const effectiveSubject = String(subject || 'Toán học').trim() || 'Toán học';
+    const isMathSubject = /^to[aá]n(\s*h[oọ]c)?$/i.test(effectiveSubject);
+    const subjectCodePrefix = isMathSubject
+      ? 'TOAN'
+      : effectiveSubject
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/gi, 'd')
+          .replace(/[^a-zA-Z0-9]/g, '')
+          .toUpperCase()
+          .slice(0, 6) || 'ONTAP';
+
+    console.log(`[API /api/generate-exam] Requesting exam mode=${mode}, subject=${effectiveSubject}, grade=${grade}, topic=${topic}, partsStructure=${partsStructure}`);
 
     let activeMatrix = matrix;
     let extractedMatrixText = req.body.extractedText || activeMatrix?.rawMatrixText || '';
@@ -1419,14 +1432,18 @@ app.post('/api/generate-exam', async (req, res) => {
     }
 
     let effectiveTopic = topic || activeMatrix?.topic || '';
-    if (effectiveGrade === '11') {
-      if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Nguyên hàm') || effectiveTopic.includes('Tích phân') || effectiveTopic.includes('Oxyz')) {
-        effectiveTopic = 'Lượng Giác, Dãy Số - Cấp Số Cộng/Nhân, Giới Hạn & Hình Học Không Gian';
+    if (isMathSubject) {
+      if (effectiveGrade === '11') {
+        if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Nguyên hàm') || effectiveTopic.includes('Tích phân') || effectiveTopic.includes('Oxyz')) {
+          effectiveTopic = 'Lượng Giác, Dãy Số - Cấp Số Cộng/Nhân, Giới Hạn & Hình Học Không Gian';
+        }
+      } else if (effectiveGrade === '10') {
+        if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Nguyên hàm') || effectiveTopic.includes('Tích phân') || effectiveTopic.includes('Oxyz')) {
+          effectiveTopic = 'Hàm Số Bậc Hai, Tam Thức & Bất Phương Trình Bậc Hai';
+        }
       }
-    } else if (effectiveGrade === '10') {
-      if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Nguyên hàm') || effectiveTopic.includes('Tích phân') || effectiveTopic.includes('Oxyz')) {
-        effectiveTopic = 'Hàm Số Bậc Hai, Tam Thức & Bất Phương Trình Bậc Hai';
-      }
+    } else if (!effectiveTopic) {
+      effectiveTopic = `Ôn tập môn ${effectiveSubject} lớp ${effectiveGrade}`;
     }
 
     let systemDirectives = '';
@@ -1436,17 +1453,18 @@ app.post('/api/generate-exam', async (req, res) => {
     // =========================================================================
     if (mode === 'prompt') {
       systemDirectives = `
-BẠN LÀ CHUYÊN GIA KHẢO THÍ TOÁN THPT (CHƯƠNG TRÌNH GDPT 2018 - BỘ SÁCH ${textbook}).
+BẠN LÀ CHUYÊN GIA KHẢO THÍ MÔN ${effectiveSubject.toUpperCase()} (CHƯƠNG TRÌNH GDPT 2018 - BỘ SÁCH ${textbook}).
 YÊU CẦU ĐẶC BIỆT BẮT BUỘC:
 - BẮT BUỘC ĐỌC KỸ VÀ BÁM SÁT 100% YÊU CẦU / ĐỀ CƯƠNG ÔN TẬP CỦA GIÁO VIÊN DƯỚI ĐÂY:
+  + Môn học: "${effectiveSubject}"
   + Chủ đề: "${effectiveTopic}"
-  + Chi tiết yêu cầu / Đề cương của giáo viên: "${promptCustom || 'Bám sát chuẩn kiến thức kỹ năng môn Toán lớp ' + effectiveGrade}"
-- TUYỆT ĐỐI KHÔNG BỎ QUA YÊU CẦU / ĐỀ CƯƠNG ĐÃ CUNG CẤP! BẮT BUỘC tạo đề khớp đúng với các dạng bài, chuyên đề và nội dung mà giáo viên đã nêu.
-- Khối lớp xác định: TOÁN LỚP ${effectiveGrade}. Bộ sách: ${textbook}.
-- Cấu trúc đề thi (${effectivePartsStructure}):
+  + Chi tiết yêu cầu / Đề cương của giáo viên: "${promptCustom || `Bám sát chuẩn kiến thức kỹ năng môn ${effectiveSubject} lớp ${effectiveGrade}`}"
+- TUYỆT ĐỐI KHÔNG BỎ QUA YÊU CẦU / ĐỀ CƯƠNG ĐÃ CUNG CẤP! BẮT BUỘC tạo đề khớp đúng với môn học, bài học, chương và mức độ ôn tập mà giáo viên đã nêu.
+- Khối lớp xác định: MÔN ${effectiveSubject.toUpperCase()} LỚP ${effectiveGrade}. Bộ sách: ${textbook}.
+- Cấu trúc đề (${effectivePartsStructure}):
   1. Phần I (multipleChoice/part1): Đúng chính xác ${mcTargetCount} câu trắc nghiệm 4 lựa chọn A, B, C, D (Tổng: ${mcPoints}đ).
   2. Phần II (trueFalseQuestions/part2): Đúng chính xác ${tfTargetCount} câu trắc nghiệm Đúng/Sai, mỗi câu 4 ý a, b, c, d (Tổng: ${tfPoints}đ).
-  3. Phần III (part3): Đúng chính xác ${essayTargetCount} câu ${effectivePart3Type === 'short_answer' ? 'Trắc nghiệm trả lời ngắn (chỉ yêu cầu tính và điền duy nhất 1 đáp số con số)' : 'Tự luận giải chi tiết kèm BAREM ĐIỂM TỪNG BƯỚC theo SGK'} (Tổng: ${essayPoints}đ).
+  3. Phần III (part3): Đúng chính xác ${essayTargetCount} câu ${effectivePart3Type === 'short_answer' ? 'Trắc nghiệm trả lời ngắn (chỉ yêu cầu điền duy nhất 1 đáp án ngắn gọn)' : 'Tự luận giải chi tiết kèm BAREM ĐIỂM TỪNG BƯỚC theo SGK'} (Tổng: ${essayPoints}đ).
   4. Phần IV (part4): Đúng chính xác ${part4TargetCount} câu Tự luận giải chi tiết kèm BAREM ĐIỂM (Tổng: ${part4Points}đ).
 TỔNG CỘNG XUẤT ĐỦ 100%: ${totalTargetQuestions} CÂU HỎI. Nếu phần nào có 0 câu thì trả về mảng rỗng [].
 `;
@@ -1575,9 +1593,10 @@ QUY TẮC BẮT BUỘC VỀ SỐ LƯỢNG VÀ CÁC PHẦN ĐỀ THI (CẤU TRÚC
 
 Trả về định dạng JSON thuần túy (không bọc markdown \`\`\`json) với schema:
 {
-  "title": "${mode === 'recreate' ? 'ĐỀ THI TÁI TẠO TƯƠNG ĐƯƠNG' : 'ĐỀ KIỂM TRA TOÁN'} LỚP ${effectiveGrade} - ${(effectiveTopic || 'CHUYÊN ĐỀ').toUpperCase()}",
-  "examCode": "${mode === 'recreate' ? 'TAITAO' : 'TOAN'}${effectiveGrade}-${Math.floor(100 + Math.random() * 900)}",
+  "title": "${mode === 'recreate' ? `ĐỀ THI TÁI TẠO MÔN ${effectiveSubject.toUpperCase()}` : `ĐỀ ${effectiveSubject.toUpperCase()}`} LỚP ${effectiveGrade} - ${(effectiveTopic || 'ÔN TẬP').toUpperCase()}",
+  "examCode": "${mode === 'recreate' ? 'TAITAO' : subjectCodePrefix}${effectiveGrade}-${Math.floor(100 + Math.random() * 900)}",
   "grade": "${effectiveGrade}",
+  "subject": "${effectiveSubject}",
   "durationMinutes": ${numOr(activeMatrix?.durationMinutes, 45)},
   "totalPoints": ${numOr(activeMatrix?.totalPoints, 10)},
   "textbook": "${textbook}",
@@ -1678,9 +1697,13 @@ Lưu ý: Chỉ cần xuất part1, part2, part3, part4 (KHÔNG cần lặp lại
     try {
       const systemInstructionForGen =
         mode === 'matrix'
-          ? `Bạn là chuyên gia thẩm định và ra đề thi Toán THPT Việt Nam.
+          ? `Bạn là chuyên gia thẩm định và ra đề thi môn ${effectiveSubject} Việt Nam.
 Nhiệm vụ tối thượng: Tạo đề thi khớp 100% khối lớp (${effectiveGrade}), chủ đề, mức độ nhận thức và SỐ LƯỢNG CÂU HỎI TỪNG PHẦN của Ma trận đã cung cấp (Phần I: ${mcTargetCount}, Phần II: ${tfTargetCount}, Phần III: ${essayTargetCount}, Phần IV: ${part4TargetCount}). Tuyệt đối không thừa, không thiếu câu nào.
-Công thức toán học định dạng chuẩn LaTeX $...$.
+${isMathSubject ? 'Công thức toán học định dạng chuẩn LaTeX $...$.' : 'Nếu có công thức khoa học/ký hiệu thì định dạng chuẩn LaTeX $...$.'}
+${STRICT_JSON_SYSTEM_INSTRUCTION}`
+          : !isMathSubject
+          ? `Bạn là chuyên gia sư phạm và khảo thí môn ${effectiveSubject} theo chương trình GDPT 2018 (bộ sách ${textbook}).
+Nhiệm vụ: Tạo đề ôn tập / kiểm tra môn ${effectiveSubject} lớp ${effectiveGrade} chính xác 100% kiến thức SGK môn ${effectiveSubject}, đúng chủ đề "${effectiveTopic}" và đúng số lượng câu từng phần giáo viên yêu cầu.
 ${STRICT_JSON_SYSTEM_INSTRUCTION}`
           : `${SYSTEM_INSTRUCTION_EXAM_GEN}\n${STRICT_JSON_SYSTEM_INSTRUCTION}`;
 
@@ -1696,12 +1719,23 @@ ${STRICT_JSON_SYSTEM_INSTRUCTION}`
         examData.part3Type = part3Type;
       }
       examData.grade = effectiveGrade;
-      if (!examData.topic || (effectiveGrade !== '12' && (examData.topic.includes('Lớp 12') || examData.topic.includes('Khảo sát') || examData.topic.includes('Tích phân')))) {
+      examData.subject = effectiveSubject;
+      if (
+        !examData.topic ||
+        (isMathSubject && effectiveGrade !== '12' && (examData.topic.includes('Lớp 12') || examData.topic.includes('Khảo sát') || examData.topic.includes('Tích phân')))
+      ) {
         examData.topic = effectiveTopic;
       }
 
-      // Hard guarantee: sync title and examCode to the exact grade
-      if (effectiveGrade === '11') {
+      // Hard guarantee: sync title and examCode to the exact grade & subject
+      if (!isMathSubject) {
+        if (!examData.title) {
+          examData.title = `ĐỀ ÔN TẬP MÔN ${effectiveSubject.toUpperCase()} LỚP ${effectiveGrade} - ${effectiveTopic.toUpperCase()}`;
+        }
+        if (!examData.examCode || examData.examCode.startsWith('TOAN')) {
+          examData.examCode = `${subjectCodePrefix}${effectiveGrade}-${Math.floor(100 + Math.random() * 900)}`;
+        }
+      } else if (effectiveGrade === '11') {
         examData.title = (examData.title || '')
           .replace(/TOÁN\s*LỚP\s*12/gi, 'TOÁN LỚP 11')
           .replace(/LỚP\s*12/gi, 'LỚP 11')
@@ -1735,24 +1769,26 @@ ${STRICT_JSON_SYSTEM_INSTRUCTION}`
           if (typeof mc.question === 'string') {
             mc.question = mc.question.replace(/^Câu\s*\d+\s*[:.]*\s*/i, '').trim();
 
-            // Khắc phục triệt để phương trình lượng giác vô lý hoặc vô nghiệm trong trắc nghiệm
-            const isUnsolvableTrig =
-              /2\s*\\sin\s*3x\s*-\s*3\s*=\s*0/i.test(mc.question) ||
-              /2\s*\\sin\s*\(?3x\)?\s*=\s*3/i.test(mc.question) ||
-              /\\sin\s*\(?[^)]*?\)?\s*=\s*([2-9]|\d+\.\d+)/i.test(mc.question) ||
-              /\\cos\s*\(?[^)]*?\)?\s*=\s*([2-9]|\d+\.\d+)/i.test(mc.question) ||
-              /2\s*\\sin\s*([0-9]*)x\s*-\s*([3-9])\s*=\s*0/i.test(mc.question);
+            if (isMathSubject) {
+              // Khắc phục triệt để phương trình lượng giác vô lý hoặc vô nghiệm trong trắc nghiệm
+              const isUnsolvableTrig =
+                /2\s*\\sin\s*3x\s*-\s*3\s*=\s*0/i.test(mc.question) ||
+                /2\s*\\sin\s*\(?3x\)?\s*=\s*3/i.test(mc.question) ||
+                /\\sin\s*\(?[^)]*?\)?\s*=\s*([2-9]|\d+\.\d+)/i.test(mc.question) ||
+                /\\cos\s*\(?[^)]*?\)?\s*=\s*([2-9]|\d+\.\d+)/i.test(mc.question) ||
+                /2\s*\\sin\s*([0-9]*)x\s*-\s*([3-9])\s*=\s*0/i.test(mc.question);
 
-            if (isUnsolvableTrig) {
-              mc.question = 'Cho phương trình lượng giác $2\\sin 2x - 1 = 0$. Nghiệm của phương trình là:';
-              mc.options = [
-                'A. $x = \\frac{\\pi}{12} + k\\pi$ hoặc $x = \\frac{5\\pi}{12} + k\\pi$ ($k \\in \\mathbb{Z}$)',
-                'B. $x = \\frac{\\pi}{6} + k\\pi$ hoặc $x = \\frac{5\\pi}{6} + k\\pi$ ($k \\in \\mathbb{Z}$)',
-                'C. $x = \\frac{\\pi}{3} + k\\pi$ ($k \\in \\mathbb{Z}$)',
-                'D. $x = \\frac{\\pi}{4} + k2\\pi$ ($k \\in \\mathbb{Z}$)'
-              ];
-              mc.correctAnswer = 'A';
-              mc.explanation = 'Phương trình $2\\sin 2x - 1 = 0 \\iff \\sin 2x = \\frac{1}{2} \\iff 2x = \\frac{\\pi}{6} + k2\\pi$ hoặc $2x = \\frac{5\\pi}{6} + k2\\pi \\iff x = \\frac{\\pi}{12} + k\\pi$ hoặc $x = \\frac{5\\pi}{12} + k\\pi$ ($k \\in \\mathbb{Z}$).';
+              if (isUnsolvableTrig) {
+                mc.question = 'Cho phương trình lượng giác $2\\sin 2x - 1 = 0$. Nghiệm của phương trình là:';
+                mc.options = [
+                  'A. $x = \\frac{\\pi}{12} + k\\pi$ hoặc $x = \\frac{5\\pi}{12} + k\\pi$ ($k \\in \\mathbb{Z}$)',
+                  'B. $x = \\frac{\\pi}{6} + k\\pi$ hoặc $x = \\frac{5\\pi}{6} + k\\pi$ ($k \\in \\mathbb{Z}$)',
+                  'C. $x = \\frac{\\pi}{3} + k\\pi$ ($k \\in \\mathbb{Z}$)',
+                  'D. $x = \\frac{\\pi}{4} + k2\\pi$ ($k \\in \\mathbb{Z}$)'
+                ];
+                mc.correctAnswer = 'A';
+                mc.explanation = 'Phương trình $2\\sin 2x - 1 = 0 \\iff \\sin 2x = \\frac{1}{2} \\iff 2x = \\frac{\\pi}{6} + k2\\pi$ hoặc $2x = \\frac{5\\pi}{6} + k2\\pi \\iff x = \\frac{\\pi}{12} + k\\pi$ hoặc $x = \\frac{5\\pi}{12} + k\\pi$ ($k \\in \\mathbb{Z}$).';
+              }
             }
           }
           if (mc.correctAnswer && typeof mc.correctAnswer === 'string') {

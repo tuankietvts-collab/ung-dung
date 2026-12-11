@@ -223,6 +223,69 @@
         "gradedAt": { "type": "string" }
       },
       "required": ["id", "homeworkId", "studentName", "submissionChannel", "status", "submittedAt"]
+    },
+    "StudentBonusPointRecord": {
+      "title": "StudentBonusPointRecord",
+      "description": "Bonus points awarded by teachers to students for homework completion and effort",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "className": { "type": "string", "maxLength": 50 },
+        "points": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "homeworkId": { "type": "string", "maxLength": 128 },
+        "homeworkTitle": { "type": "string", "maxLength": 255 },
+        "awardedBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "studentId", "studentName", "className", "points", "reason", "awardedBy", "createdAt"]
+    },
+    "StudentReminder": {
+      "title": "StudentReminder",
+      "description": "Homework completion reminder sent by teacher to students",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 150 },
+        "className": { "type": "string", "maxLength": 50 },
+        "homeworkId": { "type": "string", "maxLength": 128 },
+        "homeworkTitle": { "type": "string", "maxLength": 255 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "channel": { "type": "string", "enum": ["in_app", "email", "zalo_copy"] },
+        "status": { "type": "string", "enum": ["unread", "acknowledged", "completed"] },
+        "sentBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "acknowledgedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "studentId", "studentName", "className", "message", "channel", "status", "sentBy", "createdAt"]
+    },
+    "PracticeResource": {
+      "title": "PracticeResource",
+      "description": "Review and practice exam resource organized by subject, grade, chapter, lesson, midterm, or final exam",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 255 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "grade": { "type": "string", "maxLength": 30 },
+        "category": { "type": "string", "enum": ["theo_bai", "theo_chuong", "giua_ky", "cuoi_ky"] },
+        "chapterName": { "type": "string", "maxLength": 255 },
+        "lessonName": { "type": "string", "maxLength": 255 },
+        "sourceType": { "type": "string", "enum": ["ai_exam", "external_link"] },
+        "linkedExamId": { "type": "string", "maxLength": 128 },
+        "linkedExamCode": { "type": "string", "maxLength": 64 },
+        "externalUrl": { "type": "string", "maxLength": 1000 },
+        "externalPlatform": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "durationMinutes": { "type": "number" },
+        "assignedClassNames": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 150 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "subject", "grade", "category", "sourceType", "createdAt"]
     }
   },
   "firestore": {
@@ -257,6 +320,18 @@
     "/homework_submissions/{submissionId}": {
       "schema": "HomeworkSubmission",
       "description": "Collection of student homework image submissions and AI grading results"
+    },
+    "/student_bonus_points/{bonusId}": {
+      "schema": "StudentBonusPointRecord",
+      "description": "Collection of bonus points awarded to students"
+    },
+    "/student_reminders/{reminderId}": {
+      "schema": "StudentReminder",
+      "description": "Collection of teacher reminders for incomplete homework"
+    },
+    "/practice_resources/{resourceId}": {
+      "schema": "PracticeResource",
+      "description": "Collection of Đề Ôn tập items from AI exams or integrated external app links"
     }
   }
 }

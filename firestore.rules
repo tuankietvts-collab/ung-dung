@@ -84,5 +84,62 @@ service cloud.firestore {
       allow create, update: if isValidId(submissionId) && isValidHomeworkSubmission(request.resource.data);
       allow delete: if isValidId(submissionId);
     }
+
+    function isValidBonusPoint(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'className', 'points', 'reason', 'awardedBy', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.studentId is string && data.studentId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 150 &&
+        data.className is string && data.className.size() <= 50 &&
+        data.points is number && data.points >= -100 && data.points <= 100 &&
+        data.reason is string && data.reason.size() > 0 && data.reason.size() <= 500 &&
+        data.awardedBy is string && data.awardedBy.size() <= 150 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidReminder(data) {
+      return data.keys().hasAll(['id', 'studentId', 'studentName', 'className', 'message', 'channel', 'status', 'sentBy', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.studentId is string && data.studentId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() > 0 && data.studentName.size() <= 150 &&
+        data.className is string && data.className.size() <= 50 &&
+        data.message is string && data.message.size() > 0 && data.message.size() <= 1000 &&
+        data.channel in ['in_app', 'email', 'zalo_copy'] &&
+        data.status in ['unread', 'acknowledged', 'completed'] &&
+        data.sentBy is string && data.sentBy.size() <= 150 &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidPracticeResource(data) {
+      return data.keys().hasAll(['id', 'title', 'subject', 'grade', 'category', 'sourceType', 'createdAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 255 &&
+        data.subject is string && data.subject.size() > 0 && data.subject.size() <= 100 &&
+        data.grade is string && data.grade.size() <= 30 &&
+        data.category in ['theo_bai', 'theo_chuong', 'giua_ky', 'cuoi_ky'] &&
+        data.sourceType in ['ai_exam', 'external_link'] &&
+        data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    // Collection of bonus points awarded to students
+    match /student_bonus_points/{bonusId} {
+      allow read: if true;
+      allow create, update: if isValidId(bonusId) && isValidBonusPoint(request.resource.data);
+      allow delete: if isValidId(bonusId);
+    }
+
+    // Collection of teacher homework reminders for students
+    match /student_reminders/{reminderId} {
+      allow read: if true;
+      allow create, update: if isValidId(reminderId) && isValidReminder(request.resource.data);
+      allow delete: if isValidId(reminderId);
+    }
+
+    // Collection of practice & review exam resources (Đề Ôn tập)
+    match /practice_resources/{resourceId} {
+      allow read: if true;
+      allow create, update: if isValidId(resourceId) && isValidPracticeResource(request.resource.data);
+      allow delete: if isValidId(resourceId);
+    }
   }
 }

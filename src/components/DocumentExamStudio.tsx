@@ -417,10 +417,10 @@ export const DocumentExamStudio: React.FC<DocumentExamStudioProps> = ({
                   type="button"
                   onClick={() => onOpenExamRoom(generatedExam)}
                   className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-xs rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
-                  title="Mở đề thi trong phòng thi trực tuyến của học sinh"
+                  title="Mở đề thi trong mục Đề Ôn tập"
                 >
                   <GraduationCap className="w-4 h-4" />
-                  <span>Vào Phòng Thi Trực Tuyến</span>
+                  <span>Mở Trong Đề Ôn Tập</span>
                 </button>
               )}
 

@@ -21,7 +21,8 @@ import {
   Save,
   Image as ImageIcon,
   FileText,
-  Square
+  Square,
+  Award
 } from 'lucide-react';
 import {
   AppUser,
@@ -48,6 +49,7 @@ interface HomeworkManagerViewProps {
   onDeleteHomework: (homeworkId: string) => Promise<void>;
   onSaveSubmission: (sub: HomeworkSubmission) => Promise<void>;
   onDeleteSubmission: (submissionId: string) => Promise<void>;
+  onOpenProgressTracker?: () => void;
   showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
@@ -100,6 +102,7 @@ export const HomeworkManagerView: React.FC<HomeworkManagerViewProps> = ({
   onDeleteHomework,
   onSaveSubmission,
   onDeleteSubmission,
+  onOpenProgressTracker,
   showToast,
 }) => {
   const [selectedHomeworkId, setSelectedHomeworkId] = useState<string | null>(() => homeworks[0]?.id || null);
@@ -448,14 +451,26 @@ export const HomeworkManagerView: React.FC<HomeworkManagerViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => openCreateModal()}
-          className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-2 shadow-sm cursor-pointer shrink-0"
-        >
-          <PlusCircle className="w-4 h-4" />
-          <span>Tạo & Giao Bài Tập Mới</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {onOpenProgressTracker && (
+            <button
+              type="button"
+              onClick={onOpenProgressTracker}
+              className="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-black text-xs flex items-center gap-2 cursor-pointer"
+            >
+              <Award className="w-4 h-4 text-amber-600" />
+              <span>Tiến Độ, Điểm Thưởng & Nhắc Nhở</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => openCreateModal()}
+            className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center gap-2 shadow-sm cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>Tạo & Giao Bài Tập Mới</span>
+          </button>
+        </div>
       </div>
 
       {/* Main Split View */}

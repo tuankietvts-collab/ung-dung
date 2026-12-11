@@ -79,6 +79,7 @@ export interface Exam {
   assignedStudentId?: string;
   assignedStudentName?: string;
   grade: string;
+  subject?: string;
   durationMinutes: number;
   totalPoints: number;
   textbook?: string;
@@ -380,5 +381,61 @@ export interface HomeworkSubmission {
   feedbackEmailSentAt?: string;
   submittedAt: string;
   gradedAt?: string;
+}
+
+// ==========================================
+// Class Progress, Bonus Points & Reminders
+// ==========================================
+export interface StudentBonusPointRecord {
+  id: string;
+  studentId: string;
+  studentName: string;
+  className: string;
+  points: number;
+  reason: string;
+  homeworkId?: string;
+  homeworkTitle?: string;
+  awardedBy: string;
+  createdAt: string;
+}
+
+export interface StudentReminder {
+  id: string;
+  studentId: string;
+  studentName: string;
+  className: string;
+  homeworkId?: string;
+  homeworkTitle?: string;
+  message: string;
+  channel: 'in_app' | 'email' | 'zalo_copy';
+  status: 'unread' | 'acknowledged' | 'completed';
+  sentBy: string;
+  createdAt: string;
+  acknowledgedAt?: string;
+}
+
+// ==========================================
+// Practice & Review Exam Hub (Đề Ôn tập)
+// ==========================================
+export type PracticeCategory = 'theo_bai' | 'theo_chuong' | 'giua_ky' | 'cuoi_ky';
+
+export interface PracticeResource {
+  id: string;
+  title: string;
+  subject: string;
+  grade: string;
+  category: PracticeCategory;
+  chapterName: string;
+  lessonName?: string;
+  sourceType: 'ai_exam' | 'external_link';
+  linkedExamId?: string;
+  linkedExamCode?: string;
+  externalUrl?: string;
+  externalPlatform?: string;
+  description?: string;
+  durationMinutes?: number;
+  assignedClassNames?: string[];
+  createdBy?: string;
+  createdAt: string;
 }
 

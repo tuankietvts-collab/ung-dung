@@ -37,9 +37,21 @@ import {
   History
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { Exam, StudentSubmission, EssayGradingResult, StudentRosterItem, AppUser, HomeworkAssignment, HomeworkSubmission } from '../types/exam';
+import {
+  Exam,
+  StudentSubmission,
+  EssayGradingResult,
+  StudentRosterItem,
+  AppUser,
+  HomeworkAssignment,
+  HomeworkSubmission,
+  PracticeResource,
+  StudentBonusPointRecord,
+  StudentReminder
+} from '../types/exam';
 import { StudentEssayUpload } from './StudentEssayUpload';
 import { StudentHomeworkView } from './StudentHomeworkView';
+import { PracticeHubView } from './PracticeHubView';
 import { MathRenderer } from './MathRenderer';
 import { QuestionVisual } from './QuestionVisual';
 import { MathFormulaEditor } from './MathFormulaEditor';
@@ -123,6 +135,16 @@ interface StudentExamRoomProps {
   homeworks?: HomeworkAssignment[];
   homeworkSubmissions?: HomeworkSubmission[];
   onSaveHomeworkSubmission?: (sub: HomeworkSubmission) => Promise<void>;
+  practiceResources?: PracticeResource[];
+  onSavePracticeResource?: (res: PracticeResource) => Promise<void>;
+  onDeletePracticeResource?: (id: string) => Promise<void>;
+  onSaveGeneratedPracticeExam?: (exam: Exam) => Promise<void>;
+  bonusPoints?: StudentBonusPointRecord[];
+  reminders?: StudentReminder[];
+  onAcknowledgeReminder?: (reminder: StudentReminder) => Promise<void>;
+  defaultRoomView?: 'hub' | 'exam';
+  roomViewNonce?: number;
+  showToast?: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
 export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
@@ -142,6 +164,16 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
   homeworks = [],
   homeworkSubmissions = [],
   onSaveHomeworkSubmission,
+  practiceResources = [],
+  onSavePracticeResource,
+  onDeletePracticeResource,
+  onSaveGeneratedPracticeExam,
+  bonusPoints = [],
+  reminders = [],
+  onAcknowledgeReminder,
+  defaultRoomView = 'hub',
+  roomViewNonce = 0,
+  showToast,
 }) => {
   const exam = React.useMemo(() => (rawExam ? sanitizeExamQuestions(rawExam) : null), [rawExam]);
   // Check URL parameters for direct link access
@@ -158,6 +190,16 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
   const isTeacherTesting = currentUser?.role === 'teacher' || currentUser?.role === 'admin';
   const isStudent = currentUser?.role === 'student';
 
+  // Tab mode for Student Portal & Đề Ôn Tập Hub
+  const [studentPortalTab, setStudentPortalTab] = useState<'exam' | 'assigned_list' | 'practice_hub'>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('exam') || p.get('examId') || p.get('code')) return 'exam';
+    }
+    if (currentUser?.role === 'student') return 'assigned_list';
+    return defaultRoomView === 'exam' ? 'exam' : 'practice_hub';
+  });
+
   // Sync if currentUser changes
   useEffect(() => {
     if (currentUser && currentUser.role === 'student') {
@@ -167,21 +209,19 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
     }
     if (currentUser && (currentUser.role === 'teacher' || currentUser.role === 'admin')) {
       setIsExamStarted(true);
-      setStudentPortalTab('exam');
     }
   }, [currentUser]);
 
-  // Tab mode for Student Portal: 'exam' (doing exam) or 'assigned_list' (Trang cá nhân học sinh)
-  const [studentPortalTab, setStudentPortalTab] = useState<'exam' | 'assigned_list'>(() => {
-    if (typeof window !== 'undefined') {
-      const p = new URLSearchParams(window.location.search);
-      if (p.get('exam') || p.get('examId') || p.get('code')) return 'exam';
+  // React to explicit navigation clicks from App (hub vs Làm thử exam)
+  useEffect(() => {
+    if (roomViewNonce > 0) {
+      if (currentUser?.role === 'student') {
+        setStudentPortalTab(defaultRoomView === 'exam' ? 'exam' : 'assigned_list');
+      } else {
+        setStudentPortalTab(defaultRoomView === 'exam' ? 'exam' : 'practice_hub');
+      }
     }
-    // Học sinh khi đăng nhập sẽ vào trang cá nhân học sinh trước để chọn đề
-    if (currentUser?.role === 'student') return 'assigned_list';
-    // Giáo viên làm thử hoặc link trực tiếp thì vào phòng thi ngay
-    return 'exam';
-  });
+  }, [roomViewNonce, defaultRoomView, currentUser?.role]);
 
   const [isExamStarted, setIsExamStarted] = useState<boolean>(() => {
     // Giáo viên làm thử -> vào làm luôn, không popup
@@ -722,6 +762,83 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
   };
 
   // =========================================================================
+  // VIEW A: KHO ĐỀ ÔN TẬP ĐA MÔN (PracticeHubView)
+  // =========================================================================
+  if (studentPortalTab === 'practice_hub') {
+    return (
+      <div className="space-y-4">
+        <div className="bg-white p-2.5 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            {isStudent && (
+              <button
+                type="button"
+                onClick={() => setStudentPortalTab('assigned_list')}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Trang Cá Nhân Học Sinh</span>
+              </button>
+            )}
+            <span className="px-3.5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-black flex items-center gap-1.5">
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Kho Đề Ôn Tập Đa Môn</span>
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {exam && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStudentPortalTab('exam');
+                  setIsExamStarted(true);
+                  setIsSubmitted(false);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-black flex items-center gap-1.5 cursor-pointer"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-amber-300" />
+                <span>Mở Đề Đang Kích Hoạt ({exam.examCode})</span>
+              </button>
+            )}
+            {!isStudent && onGoToTeacher && (
+              <button
+                type="button"
+                onClick={onGoToTeacher}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Về Tổng Quan</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <PracticeHubView
+          currentUser={currentUser || null}
+          savedExams={savedExams}
+          practiceResources={practiceResources}
+          onOpenPracticeExam={(targetExam) => {
+            if (onSelectExam) onSelectExam(targetExam);
+            setStudentPortalTab('exam');
+            setIsExamStarted(true);
+            setIsSubmitted(false);
+          }}
+          onSavePracticeResource={async (res) => {
+            if (onSavePracticeResource) await onSavePracticeResource(res);
+          }}
+          onDeletePracticeResource={async (id) => {
+            if (onDeletePracticeResource) await onDeletePracticeResource(id);
+          }}
+          onSaveGeneratedPracticeExam={async (newExam) => {
+            if (onSaveGeneratedPracticeExam) await onSaveGeneratedPracticeExam(newExam);
+          }}
+          showToast={showToast}
+        />
+      </div>
+    );
+  }
+
+  // =========================================================================
   // VIEW: TRANG CÁ NHÂN HỌC SINH (Student Portal & Chọn bài kiểm tra để làm)
   // =========================================================================
   if (studentPortalTab === 'assigned_list' || (!exam && isStudent)) {
@@ -786,7 +903,15 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setStudentPortalTab('practice_hub')}
+                className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black transition-all flex items-center gap-2 cursor-pointer shadow-xs"
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Kho Đề Ôn Tập Đa Môn</span>
+              </button>
               {onViewGradebook && (
                 <button
                   type="button"
@@ -959,6 +1084,9 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
             homeworks={homeworks}
             homeworkSubmissions={homeworkSubmissions}
             onSaveSubmission={onSaveHomeworkSubmission}
+            bonusPoints={bonusPoints}
+            reminders={reminders}
+            onAcknowledgeReminder={onAcknowledgeReminder}
           />
         )}
 
@@ -1021,25 +1149,33 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
         </div>
         <div className="space-y-2">
           <span className="text-[11px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-200">
-            Phòng Thi Trực Tuyến
+            Đề Ôn Tập
           </span>
-          <h3 className="text-xl font-black text-slate-900 mt-2">Chưa Có Đề Thi Nào Được Kích Hoạt</h3>
+          <h3 className="text-xl font-black text-slate-900 mt-2">Chưa Có Đề Ôn Tập Nào Được Kích Hoạt</h3>
           <p className="text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-            Hệ thống hiện chưa có đề thi nào được kích hoạt. Thầy/Cô vui lòng chuyển sang tab <strong className="text-slate-800">Quản Lý Đề Thi</strong> để tạo hoặc chọn đề thi làm thử!
+            Thầy/Cô có thể mở <strong className="text-slate-800">Kho Đề Ôn Tập</strong> để AI tạo đề mới, tích hợp link ngoài, hoặc chuyển sang <strong className="text-slate-800">Quản Lý Đề Thi</strong>!
           </p>
         </div>
-        {onGoToTeacher && (
-          <div className="pt-2">
+        <div className="pt-2 flex items-center justify-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setStudentPortalTab('practice_hub')}
+            className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl shadow-md transition-all inline-flex items-center gap-2 cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" />
+            Mở Kho Đề Ôn Tập
+          </button>
+          {onGoToTeacher && (
             <button
               type="button"
               onClick={onGoToTeacher}
-              className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl shadow-md transition-all inline-flex items-center gap-2 cursor-pointer"
+              className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm rounded-xl transition-all inline-flex items-center gap-2 cursor-pointer"
             >
-              <Sparkles className="w-4 h-4" />
+              <Sparkles className="w-4 h-4 text-indigo-600" />
               Chuyển sang Quản Lý Đề Thi
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     );
   }
@@ -1135,7 +1271,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
               </div>
               <div className="space-y-1">
                 <span className="text-[10px] font-black uppercase tracking-wider text-indigo-700 bg-indigo-50 px-3 py-1 rounded-full border border-indigo-200 inline-block">
-                  Phòng Thi Trực Tuyến GDPT 2018
+                  Đề Ôn Tập & Kiểm Tra GDPT 2018
                 </span>
                 <h3 className="text-2xl font-black text-slate-900 tracking-tight">
                   Điểm Danh Vào Làm Bài Thi
@@ -1418,16 +1554,26 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
               </p>
             </div>
           </div>
-          {onGoToTeacher && (
+          <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
             <button
               type="button"
-              onClick={onGoToTeacher}
-              className="px-4 py-2 bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer shrink-0 self-start sm:self-auto"
+              onClick={() => setStudentPortalTab('practice_hub')}
+              className="px-3.5 py-2 bg-white/15 hover:bg-white/25 text-white border border-white/25 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-4 h-4 text-indigo-600" />
-              <span>Về Trang Quản Lý Đề Thi</span>
+              <BookOpen className="w-4 h-4 text-amber-300" />
+              <span>Kho Đề Ôn Tập</span>
             </button>
-          )}
+            {onGoToTeacher && (
+              <button
+                type="button"
+                onClick={onGoToTeacher}
+                className="px-4 py-2 bg-white text-slate-900 hover:bg-slate-100 rounded-xl text-xs font-black transition-all shadow-sm flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4 text-indigo-600" />
+                <span>Về Trang Quản Lý Đề Thi</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : isStudent ? (
         <div className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-2xs flex items-center justify-between gap-3 flex-wrap">
@@ -1437,7 +1583,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
             </div>
             <div>
               <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block">
-                Phòng Thi Trực Tuyến GDPT 2018
+                Đề Ôn Tập GDPT 2018
               </span>
               <div className="text-sm font-black text-slate-900 flex items-center gap-2 flex-wrap">
                 <span>{studentName}</span>
@@ -1455,14 +1601,24 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setStudentPortalTab('assigned_list')}
-            className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4 text-slate-600" />
-            <span>Về Trang Cá Nhân Học Sinh</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setStudentPortalTab('practice_hub')}
+              className="px-3.5 py-2 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Kho Đề Ôn Tập</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudentPortalTab('assigned_list')}
+              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4 text-slate-600" />
+              <span>Về Trang Cá Nhân Học Sinh</span>
+            </button>
+          </div>
         </div>
       ) : null}
 

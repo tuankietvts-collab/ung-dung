@@ -49,7 +49,19 @@ import {
   AlertTriangle,
   Loader2
 } from 'lucide-react';
-import { AppUser, Exam, StudentSubmission, StudentRosterItem, ClassGroup, TeacherProfile, HomeworkAssignment, HomeworkSubmission } from './types/exam';
+import {
+  AppUser,
+  Exam,
+  StudentSubmission,
+  StudentRosterItem,
+  ClassGroup,
+  TeacherProfile,
+  HomeworkAssignment,
+  HomeworkSubmission,
+  StudentBonusPointRecord,
+  StudentReminder,
+  PracticeResource
+} from './types/exam';
 import {
   generate45ExamVariants,
   AnswerMatrixRow,
@@ -90,7 +102,19 @@ import {
   subscribeHomeworksFromFirestore,
   saveHomeworkSubmissionToFirestore,
   deleteHomeworkSubmissionFromFirestore,
-  subscribeHomeworkSubmissionsFromFirestore
+  subscribeHomeworkSubmissionsFromFirestore,
+  getStoredBonusPoints,
+  saveBonusPointToFirestore,
+  deleteBonusPointFromFirestore,
+  subscribeBonusPointsFromFirestore,
+  getStoredStudentReminders,
+  saveStudentReminderToFirestore,
+  deleteStudentReminderFromFirestore,
+  subscribeStudentRemindersFromFirestore,
+  getStoredPracticeResources,
+  savePracticeResourceToFirestore,
+  deletePracticeResourceFromFirestore,
+  subscribePracticeResourcesFromFirestore
 } from './services/firebase';
 import { isInvalidStudentName } from './services/studentRosterParser';
 import { ExamSession, groupExamsIntoSessions } from './services/examSessionService';
@@ -112,6 +136,7 @@ import { AuthModal } from './components/AuthModal';
 import { AdminTeacherApprovalModal } from './components/AdminTeacherApprovalModal';
 import { AdminPortalView } from './components/AdminPortalView';
 import { HomeworkManagerView } from './components/HomeworkManagerView';
+import { ClassHomeworkProgressView } from './components/ClassHomeworkProgressView';
 
 // High-level vertical sidebar navigation tabs (Tham khảo Ezthi Style & khoa học dễ nhìn)
 export type MainNavSection =
@@ -145,8 +170,17 @@ export default function App() {
 
   // Sub-tab selectors for grouped categories
   const [subExamTab, setSubExamTab] = useState<'bank' | 'create_ai' | 'create_file' | 'variants'>('bank');
-  const [subGradingTab, setSubGradingTab] = useState<'gradebook' | 'classes' | 'essay_grading' | 'homework'>('classes');
+  const [subGradingTab, setSubGradingTab] = useState<'gradebook' | 'classes' | 'essay_grading' | 'homework' | 'homework_progress'>('classes');
+  const [classDetailTab, setClassDetailTab] = useState<'exams' | 'homework_progress'>('exams');
   const [subToolsTab, setSubToolsTab] = useState<'python_code' | 'admin_approval' | 'guide'>('python_code');
+  const [studentRoomDefaultView, setStudentRoomDefaultView] = useState<'hub' | 'exam'>(() => {
+    if (typeof window !== 'undefined') {
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('exam') || p.get('examId') || p.get('code')) return 'exam';
+    }
+    return 'hub';
+  });
+  const [studentRoomNonce, setStudentRoomNonce] = useState<number>(0);
 
   // Mobile drawer toggle
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
@@ -163,6 +197,9 @@ export default function App() {
   const [classes, setClasses] = useState<ClassGroup[]>(() => getStoredClasses());
   const [homeworks, setHomeworks] = useState<HomeworkAssignment[]>(() => getStoredHomeworks());
   const [homeworkSubmissions, setHomeworkSubmissions] = useState<HomeworkSubmission[]>(() => getStoredHomeworkSubmissions());
+  const [bonusPoints, setBonusPoints] = useState<StudentBonusPointRecord[]>(() => getStoredBonusPoints());
+  const [reminders, setReminders] = useState<StudentReminder[]>(() => getStoredStudentReminders());
+  const [practiceResources, setPracticeResources] = useState<PracticeResource[]>(() => getStoredPracticeResources());
   const [confirmDeleteClassObj, setConfirmDeleteClassObj] = useState<ClassGroup | null>(null);
 
   // Danh sách lớp hiển thị: Giáo viên tạo lớp nào thì hiển thị lớp đó (Không ép hiển thị lớp mẫu, triệt tiêu mọi trùng lặp)
@@ -365,6 +402,18 @@ export default function App() {
       setHomeworkSubmissions(list);
     });
 
+    const unsubBonusPoints = subscribeBonusPointsFromFirestore((list) => {
+      setBonusPoints(list);
+    });
+
+    const unsubReminders = subscribeStudentRemindersFromFirestore((list) => {
+      setReminders(list);
+    });
+
+    const unsubPracticeResources = subscribePracticeResourcesFromFirestore((list) => {
+      setPracticeResources(list);
+    });
+
     return () => {
       unsubExams();
       unsubSubs();
@@ -373,6 +422,9 @@ export default function App() {
       unsubUsers();
       unsubHomeworks();
       unsubHomeworkSubs();
+      unsubBonusPoints();
+      unsubReminders();
+      unsubPracticeResources();
     };
   }, []);
 
@@ -711,6 +763,8 @@ export default function App() {
       setCurrentNav('exams');
       setSubExamTab('variants');
     } else if (target === 'student_room') {
+      setStudentRoomDefaultView('hub');
+      setStudentRoomNonce((n) => n + 1);
       setCurrentNav('student_room');
     } else if (target === 'classes') {
       setCurrentNav('classes_grading');
@@ -768,9 +822,9 @@ export default function App() {
     },
     {
       id: 'student_room' as MainNavSection,
-      label: 'Phòng thi trực tuyến',
+      label: 'Đề Ôn tập',
       icon: GraduationCap,
-      description: 'Làm bài thi WYSIWYG & Giám sát'
+      description: 'Theo bài, chương, giữa kỳ & cuối kỳ'
     },
     {
       id: 'classes_grading' as MainNavSection,
@@ -800,13 +854,14 @@ export default function App() {
         if (subExamTab === 'variants') return 'Quản lý Đề thi / Trộn mã đề thi chống gian lận';
         return 'Quản lý Đề thi';
       case 'student_room':
-        if (isStudent) return 'Trang cá nhân học sinh / Danh sách bài kiểm tra';
-        return 'Phòng thi trực tuyến / Làm bài thi chuẩn SGK';
+        if (isStudent) return 'Trang cá nhân học sinh / Đề Ôn tập & Kiểm tra';
+        return 'Đề Ôn tập / Kho đề đa môn theo bài, chương & học kỳ';
       case 'classes_grading':
         if (subGradingTab === 'gradebook') return 'Lớp học & Chấm điểm / Bảng điểm & Thống kê';
         if (subGradingTab === 'classes') return 'Lớp học & Chấm điểm / Quản lý Lớp học & Học sinh';
         if (subGradingTab === 'essay_grading') return 'Lớp học & Chấm điểm / Chấm bài tự luận AI';
         if (subGradingTab === 'homework') return 'Lớp học & Chấm điểm / Giao Bài Tập Về Nhà & Chấm Ảnh AI';
+        if (subGradingTab === 'homework_progress') return 'Lớp học & Chấm điểm / Theo Dõi Tiến Độ BTVN, Điểm Thưởng & Nhắc Nhở';
         return 'Lớp học & Chấm điểm';
       case 'tools':
         if (subToolsTab === 'python_code') return 'Công cụ & Tiện ích / Mã nguồn Python Toán học';
@@ -1009,6 +1064,10 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => {
+                  if (item.id === 'student_room') {
+                    setStudentRoomDefaultView('hub');
+                    setStudentRoomNonce((n) => n + 1);
+                  }
                   setCurrentNav(item.id);
                   setIsMobileMenuOpen(false);
                 }}
@@ -1132,12 +1191,16 @@ export default function App() {
             {!isStudent && currentNav !== 'student_room' && (
               <button
                 type="button"
-                onClick={() => setCurrentNav('student_room')}
+                onClick={() => {
+                  setStudentRoomDefaultView('hub');
+                  setStudentRoomNonce((n) => n + 1);
+                  setCurrentNav('student_room');
+                }}
                 className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-2xs"
               >
                 <GraduationCap className="w-3.5 h-3.5 text-amber-300" />
-                <span className="hidden sm:inline">Phòng Thi Trực Tuyến</span>
-                <span className="sm:hidden">Thi</span>
+                <span className="hidden sm:inline">Đề Ôn Tập</span>
+                <span className="sm:hidden">Ôn tập</span>
               </button>
             )}
           </div>
@@ -1242,7 +1305,11 @@ export default function App() {
                   onNavigate={(tab) => {
                     if (tab === 'create_exam') setSubExamTab('create_ai');
                     else if (tab === 'exam_variants') setSubExamTab('variants');
-                    else handleLegacyNavigate(tab);
+                    else if (tab === 'student_room') {
+                      setStudentRoomDefaultView('exam');
+                      setStudentRoomNonce((n) => n + 1);
+                      setCurrentNav('student_room');
+                    } else handleLegacyNavigate(tab);
                   }}
                   onOpenAssignModal={() => setIsAssignModalOpen(true)}
                   onDeleteExam={handleDeleteExamFromCloud}
@@ -1265,6 +1332,12 @@ export default function App() {
               {subExamTab === 'create_file' && (
                 <DocumentExamStudio
                   onExamCreated={handleExamCreated}
+                  onOpenExamRoom={(exam) => {
+                    setCurrentExam(exam);
+                    setStudentRoomDefaultView('exam');
+                    setStudentRoomNonce((n) => n + 1);
+                    setCurrentNav('student_room');
+                  }}
                   showToast={showToast}
                 />
               )}
@@ -1278,14 +1351,22 @@ export default function App() {
                   answerMatrix={variantPackage?.answerMatrix || []}
                   onSelectVariant={(variant) => setCurrentExam(variant)}
                   onGenerateVariants={handleGenerateVariants}
-                  onNavigate={handleLegacyNavigate}
+                  onNavigate={(tab) => {
+                    if (tab === 'student_room') {
+                      setStudentRoomDefaultView('exam');
+                      setStudentRoomNonce((n) => n + 1);
+                      setCurrentNav('student_room');
+                    } else {
+                      handleLegacyNavigate(tab);
+                    }
+                  }}
                   showToast={showToast}
                 />
               )}
             </div>
           )}
 
-          {/* TAB 3: PHÒNG THI TRỰC TUYẾN (HỌC SINH LÀM BÀI VỚI MATHLIVE) */}
+          {/* TAB 3: ĐỀ ÔN TẬP (KHO ĐỀ ÔN TẬP ĐA MÔN + LÀM BÀI TRỰC TUYẾN) */}
           {currentNav === 'student_room' && (
             <StudentExamRoom
               exam={currentExam}
@@ -1310,6 +1391,30 @@ export default function App() {
                 setHomeworkSubmissions((prev) => [sub, ...prev.filter((s) => s.id !== sub.id)]);
                 await saveHomeworkSubmissionToFirestore(sub);
               }}
+              practiceResources={practiceResources}
+              onSavePracticeResource={async (res) => {
+                setPracticeResources((prev) => [res, ...prev.filter((r) => r.id !== res.id)]);
+                await savePracticeResourceToFirestore(res);
+              }}
+              onDeletePracticeResource={async (id) => {
+                setPracticeResources((prev) => prev.filter((r) => r.id !== id));
+                await deletePracticeResourceFromFirestore(id);
+              }}
+              onSaveGeneratedPracticeExam={async (newExam) => {
+                const sanitized = sanitizeExamQuestions(newExam);
+                setSavedExams((prev) => [sanitized, ...prev.filter((e) => e.id !== sanitized.id)]);
+                setCurrentExam(sanitized);
+                await saveExamToFirestore(sanitized);
+              }}
+              bonusPoints={bonusPoints}
+              reminders={reminders}
+              onAcknowledgeReminder={async (rem) => {
+                setReminders((prev) => [rem, ...prev.filter((r) => r.id !== rem.id)]);
+                await saveStudentReminderToFirestore(rem);
+              }}
+              defaultRoomView={studentRoomDefaultView}
+              roomViewNonce={studentRoomNonce}
+              showToast={showToast}
             />
           )}
 
@@ -1364,6 +1469,19 @@ export default function App() {
                   >
                     <BookOpen className="w-4 h-4" />
                     <span>Bài Tập Về Nhà & Chấm Ảnh AI ({homeworks.length})</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSubGradingTab('homework_progress')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-black transition-all flex items-center gap-2 cursor-pointer ${
+                      subGradingTab === 'homework_progress'
+                        ? 'bg-amber-600 text-white shadow-xs'
+                        : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <Award className="w-4 h-4" />
+                    <span>Tiến Độ BTVN, Điểm Thưởng & Nhắc Nhở</span>
                   </button>
                 </div>
 
@@ -1584,11 +1702,26 @@ export default function App() {
                                     onClick={() => {
                                       setSelectedClassForGrading(cl.name);
                                       setSelectedExamForGrading(null);
+                                      setClassDetailTab('exams');
                                     }}
                                     className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs flex items-center justify-center gap-2 shadow-sm transition-all cursor-pointer"
                                   >
                                     <BookOpen className="w-4 h-4" />
                                     <span>Xem Các Bài Kiểm Tra & Bảng Điểm →</span>
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedClassForGrading(cl.name);
+                                      setSelectedExamForGrading(null);
+                                      setSelectedSessionForGrading(null);
+                                      setClassDetailTab('homework_progress');
+                                    }}
+                                    className="w-full py-2 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-black text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                                  >
+                                    <Award className="w-3.5 h-3.5 text-amber-600" />
+                                    <span>Theo Dõi Tiến Độ BTVN, Điểm Thưởng & Nhắc Nhở</span>
                                   </button>
 
                                   <div className="grid grid-cols-2 gap-2">
@@ -1615,10 +1748,10 @@ export default function App() {
                                         const id = currentExam?.id || '';
                                         const link = `${origin}${path}?exam=${encodeURIComponent(code)}&examId=${encodeURIComponent(id)}&class=${encodeURIComponent(cl.name)}`;
                                         navigator.clipboard.writeText(link);
-                                        showToast(`Đã sao chép link phòng thi gắn lớp ${cl.name}!`);
+                                        showToast(`Đã sao chép link đề ôn tập gắn lớp ${cl.name}!`);
                                       }}
                                       className="py-2 px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-700 font-bold text-xs border border-slate-300 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                                      title="Sao chép link làm bài thi gắn riêng với lớp này"
+                                      title="Sao chép link làm bài gắn riêng với lớp này"
                                     >
                                       <Share2 className="w-3.5 h-3.5 text-slate-600" />
                                       <span>Link Thi Lớp</span>
@@ -1729,7 +1862,66 @@ export default function App() {
                           </div>
                         </div>
 
-                        {/* DANH SÁCH CÁC BÀI KIỂM TRA THƯỜNG XUYÊN CỦA LỚP */}
+                        {/* Sub-tabs inside Selected Class */}
+                        <div className="bg-white p-2 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setClassDetailTab('exams')}
+                            className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer transition-all ${
+                              classDetailTab === 'exams'
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <BookOpen className="w-4 h-4" />
+                            <span>Bài Kiểm Tra Thường Xuyên ({examSessions.length})</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setClassDetailTab('homework_progress')}
+                            className={`px-4 py-2 rounded-xl text-xs font-black flex items-center gap-2 cursor-pointer transition-all ${
+                              classDetailTab === 'homework_progress'
+                                ? 'bg-amber-600 text-white shadow-xs'
+                                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <Award className="w-4 h-4" />
+                            <span>Theo Dõi Tiến Độ BTVN, Điểm Thưởng & Nhắc Nhở</span>
+                          </button>
+                        </div>
+
+                        {classDetailTab === 'homework_progress' ? (
+                          <ClassHomeworkProgressView
+                            currentUser={currentUser}
+                            classes={displayedClasses}
+                            roster={displayedRoster}
+                            homeworks={homeworks}
+                            homeworkSubmissions={homeworkSubmissions}
+                            bonusPoints={bonusPoints}
+                            reminders={reminders}
+                            initialClassName={selectedClassForGrading}
+                            onOpenHomeworkManager={() => setSubGradingTab('homework')}
+                            onSaveBonusPoint={async (record) => {
+                              setBonusPoints((prev) => [record, ...prev.filter((b) => b.id !== record.id)]);
+                              await saveBonusPointToFirestore(record);
+                            }}
+                            onDeleteBonusPoint={async (bonusId) => {
+                              setBonusPoints((prev) => prev.filter((b) => b.id !== bonusId));
+                              await deleteBonusPointFromFirestore(bonusId);
+                            }}
+                            onSaveReminder={async (reminder) => {
+                              setReminders((prev) => [reminder, ...prev.filter((r) => r.id !== reminder.id)]);
+                              await saveStudentReminderToFirestore(reminder);
+                            }}
+                            onDeleteReminder={async (reminderId) => {
+                              setReminders((prev) => prev.filter((r) => r.id !== reminderId));
+                              await deleteStudentReminderFromFirestore(reminderId);
+                            }}
+                            showToast={showToast}
+                          />
+                        ) : (
+                        /* DANH SÁCH CÁC BÀI KIỂM TRA THƯỜNG XUYÊN CỦA LỚP */
                         <div className="space-y-4">
                           <div className="flex items-center justify-between flex-wrap gap-2">
                             <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
@@ -1895,6 +2087,7 @@ export default function App() {
                             </div>
                           )}
                         </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -2107,6 +2300,37 @@ export default function App() {
                   onDeleteSubmission={async (submissionId) => {
                     setHomeworkSubmissions((prev) => prev.filter((s) => s.id !== submissionId));
                     await deleteHomeworkSubmissionFromFirestore(submissionId);
+                  }}
+                  onOpenProgressTracker={() => setSubGradingTab('homework_progress')}
+                  showToast={showToast}
+                />
+              )}
+
+              {/* CHẾ ĐỘ 5: THEO DÕI TIẾN ĐỘ BTVN, ĐIỂM THƯỞNG & NHẮC NHỞ */}
+              {subGradingTab === 'homework_progress' && (
+                <ClassHomeworkProgressView
+                  currentUser={currentUser}
+                  classes={displayedClasses}
+                  roster={displayedRoster}
+                  homeworks={homeworks}
+                  homeworkSubmissions={homeworkSubmissions}
+                  bonusPoints={bonusPoints}
+                  reminders={reminders}
+                  onSaveBonusPoint={async (record) => {
+                    setBonusPoints((prev) => [record, ...prev.filter((b) => b.id !== record.id)]);
+                    await saveBonusPointToFirestore(record);
+                  }}
+                  onDeleteBonusPoint={async (bonusId) => {
+                    setBonusPoints((prev) => prev.filter((b) => b.id !== bonusId));
+                    await deleteBonusPointFromFirestore(bonusId);
+                  }}
+                  onSaveReminder={async (reminder) => {
+                    setReminders((prev) => [reminder, ...prev.filter((r) => r.id !== reminder.id)]);
+                    await saveStudentReminderToFirestore(reminder);
+                  }}
+                  onDeleteReminder={async (reminderId) => {
+                    setReminders((prev) => prev.filter((r) => r.id !== reminderId));
+                    await deleteStudentReminderFromFirestore(reminderId);
                   }}
                   showToast={showToast}
                 />
