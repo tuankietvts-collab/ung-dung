@@ -571,53 +571,98 @@ function sanitizeFormula(raw: string): string {
   return expr.replace(/\s+/g, ' ').trim();
 }
 
+function isStatsRowOrHeaderLabel(label: string): boolean {
+  const clean = label.replace(/[\$\\{}]/g, '').toLowerCase();
+  return /tần\s*số|nhóm|giá\s*trị\s*đại\s*diện|tích\s*lũy|tần\s*suất|cf_?i|n_?i|c_?i|số\s*học\s*sinh|số\s*người|số\s*cây|số\s*ngày|số\s*lần|lớp/i.test(
+    clean
+  );
+}
+
+function isExtraStatsMetricLabel(label: string): boolean {
+  const clean = label.replace(/[\$\\{}]/g, '').toLowerCase();
+  return (
+    /giá\s*trị\s*đại\s*diện|đại\s*diện|tần\s*số\s*tích\s*lũy|tích\s*lũy|tần\s*suất|cf_?i|\bc_i\b|số\s*trung\s*bình|trung\s*vị|nhóm\s*chứa\s*mốt|mốt\s*của\s*mẫu|độ\s*lệch\s*chuẩn|\\bar\{?x\}?|m_e|m_o|\bmode\b/i.test(
+      clean
+    ) && !/tần\s*số(?!\s*tích\s*lũy)/i.test(clean)
+  );
+}
+
 /**
  * Cleans a statistics/grouped-frequency table so ONLY Group ("Nhóm") and Frequency ("Tần số")
  * remain—removing "Giá trị đại diện", "Tần số tích lũy", "(Nhóm Mốt)", and summary metrics.
+ * Supports both vertical (columns = Nhóm, Tần số) and horizontal (rows = Nhóm, Tần số) layouts.
  */
 function filterStatisticsTableRows(rows: string[][]): string[][] {
   if (rows.length < 2) return rows;
 
-  const headerRow = rows[0];
-  const headerJoined = headerRow.join(' ').toLowerCase();
-  const isStatsTable =
-    /tần\s*số|nhóm|giá\s*trị\s*đại\s*diện|tích\s*lũy|cf_?i|n_?i|c_?i/i.test(headerJoined) &&
-    !/x\s*&|f'\s*\(|y'\s*&/i.test(headerJoined);
+  const headerJoined = rows[0].join(' ').toLowerCase();
+  const firstColJoined = rows.map((r) => r[0] || '').join(' ').toLowerCase();
+  const hasVariationMarkers = /x\s*&|f'\s*\(|y'\s*&|searrow|nearrow|downarrow|uparrow/i.test(
+    `${headerJoined} ${firstColJoined}`
+  );
+  if (hasVariationMarkers) return rows;
 
-  if (!isStatsTable) return rows;
+  const isVerticalStats = isStatsRowOrHeaderLabel(headerJoined) && !/\[.*?;.*?\)/i.test(rows[0].slice(1).join(' '));
+  const isHorizontalStats =
+    !isVerticalStats &&
+    (isStatsRowOrHeaderLabel(rows[0][0] || '') ||
+      isStatsRowOrHeaderLabel(rows[1]?.[0] || '') ||
+      rows.slice(0, 2).some((r) => r.slice(1).some((c) => /\[\s*-?\d+(?:[.,]\d+)?\s*[;,]\s*-?\d+(?:[.,]\d+)?\s*[\)\]]/.test(c))));
 
-  // Identify columns to drop (Giá trị đại diện, Tần số tích lũy, etc.)
+  if (!isVerticalStats && !isHorizontalStats) return rows;
+
+  const cleanCell = (cell: string) =>
+    cell
+      .replace(/\(\s*(?:nhóm\s*(?:chứa\s*)?mốt|mốt)\s*\)/gi, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
+  if (isHorizontalStats) {
+    // Keep Group row (row 0) and Frequency row(s), drop Giá trị đại diện / Tần số tích lũy / summary rows
+    const keptRows = rows.filter((row, rIdx) => {
+      if (rIdx === 0) return true;
+      const firstCell = row[0] || '';
+      if (isExtraStatsMetricLabel(firstCell)) return false;
+      return true;
+    });
+    const safeRows = keptRows.length >= 2 ? keptRows : rows.slice(0, 2);
+    // Drop trailing "Tổng" / "Cộng" column if present
+    const lastColHeader = (safeRows[0][safeRows[0].length - 1] || '').replace(/[\$\\{}]/g, '').toLowerCase();
+    const dropLastCol = /\btổng\b|\bcộng\b|\bn\s*=|\btotal\b/i.test(lastColHeader) && safeRows[0].length > 3;
+
+    return safeRows.map((row) =>
+      (dropLastCol ? row.slice(0, -1) : row).map(cleanCell)
+    );
+  }
+
+  // Vertical stats table
   const dropColIndices = new Set<number>();
-  headerRow.forEach((cell, idx) => {
-    const c = cell.replace(/[\$\\{}]/g, '').toLowerCase();
-    if (
-      /giá\s*trị\s*đại\s*diện|đại\s*diện|tần\s*số\s*tích\s*lũy|tích\s*lũy|cf_?i|\bc_i\b/i.test(c)
-    ) {
+  rows[0].forEach((cell, idx) => {
+    if (isExtraStatsMetricLabel(cell)) {
       dropColIndices.add(idx);
     }
   });
 
-  return rows
+  // Never drop all columns; preserve at least 2 columns
+  if (rows[0].length - dropColIndices.size < 2) {
+    dropColIndices.clear();
+  }
+
+  const cleanedRows = rows
     .filter((row, rIdx) => {
       if (rIdx === 0) return true;
+      const firstCell = (row[0] || '').replace(/[\$\\{}]/g, '').toLowerCase();
       const joined = row.join(' ').toLowerCase();
-      // Drop summary result rows if present inside table
+      if (/^\s*(?:tổng|tổng\s*số|cộng)\b/i.test(firstCell)) return false;
       if (/số\s*trung\s*bình|trung\s*vị|nhóm\s*chứa\s*mốt|mốt\s*của\s*mẫu|độ\s*lệch\s*chuẩn|\\bar\{?x\}?|m_e|m_o/i.test(joined)) {
         return false;
       }
       return true;
     })
-    .map((row) =>
-      row
-        .filter((_, cIdx) => !dropColIndices.has(cIdx))
-        .map((cell) =>
-          cell
-            .replace(/\(\s*(?:nhóm\s*(?:chứa\s*)?mốt|mốt)\s*\)/gi, '')
-            .replace(/\s{2,}/g, ' ')
-            .trim()
-        )
-    )
+    .map((row) => row.filter((_, cIdx) => !dropColIndices.has(cIdx)).map(cleanCell))
     .filter((row) => row.length > 0);
+
+  return cleanedRows.length >= 2 ? cleanedRows : rows.map((row) => row.map(cleanCell));
 }
 
 /**
@@ -634,11 +679,28 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
       let code = arrayCode.trim();
       code = code.replace(/^\$\$|\$\$$/g, '').replace(/^\$|\$$/g, '').trim();
 
-      const envMatch = code.match(
-        /\\*begin\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}\s*(?:\[[^\]]*\])?\s*(?:\{[^}]*\})?([\s\S]*?)\\*end\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}/i
-      );
+      const beginMatch = code.match(/\\*begin\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}/i);
+      const endMatch = code.match(/\\*end\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}/i);
 
-      let innerContent = envMatch ? envMatch[1] : code;
+      let innerContent = code;
+      if (beginMatch && beginMatch.index !== undefined && endMatch && endMatch.index !== undefined && endMatch.index > beginMatch.index) {
+        let startIdx = beginMatch.index + beginMatch[0].length;
+        while (startIdx < endMatch.index && /\s/.test(code[startIdx])) startIdx++;
+        if (code[startIdx] === '[') {
+          const closeBracket = findMatchingClose(code, startIdx, '[', ']');
+          if (closeBracket !== -1) {
+            startIdx = closeBracket + 1;
+            while (startIdx < endMatch.index && /\s/.test(code[startIdx])) startIdx++;
+          }
+        }
+        if (code[startIdx] === '{') {
+          const closeBrace = findMatchingClose(code, startIdx, '{', '}');
+          if (closeBrace !== -1) {
+            startIdx = closeBrace + 1;
+          }
+        }
+        innerContent = code.slice(startIdx, endMatch.index);
+      }
 
       innerContent = innerContent
         .replace(/\\cr\b/gi, '\\\\')
@@ -674,19 +736,24 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
     const isSignTable = parsedTable.length === 2;
     const isVariationTable = parsedTable.length >= 3;
 
-    const firstCell = (parsedTable[0]?.[0] || '').replace(/[\$\\s]/g, '').toLowerCase();
-    const secondCell = (parsedTable[1]?.[0] || '').replace(/[\$\\s]/g, '').toLowerCase();
+    const firstCell = (parsedTable[0]?.[0] || '').replace(/[\$\\{}]/g, '').trim().toLowerCase();
+    const secondCell = (parsedTable[1]?.[0] || '').replace(/[\$\\{}]/g, '').trim().toLowerCase();
     const hasArrows = parsedTable.some((row) =>
-      row.some((cell) => /searrow|nearrow|downarrow|uparrow/i.test(cell))
+      row.some((cell) => /\\?(?:searrow|nearrow|downarrow|uparrow)\b/i.test(cell))
     );
+    const isStatsTable =
+      isStatsRowOrHeaderLabel(parsedTable[0]?.[0] || '') ||
+      isStatsRowOrHeaderLabel(parsedTable[1]?.[0] || '') ||
+      parsedTable[0]?.slice(1).some((c) => /\[\s*-?\d+(?:[.,]\d+)?\s*[;,]\s*-?\d+(?:[.,]\d+)?\s*[\)\]]/.test(c));
+
+    const isDerivativeLabel = /^(?:f'\s*\(|y'|g'\s*\(|h'\s*\()/i.test(secondCell);
+    const isFuncValueLabel = /^(?:y|f\s*\(|g\s*\(|h\s*\()/i.test(secondCell);
+    const isVarAxis = firstCell === 'x' || firstCell === 't' || firstCell === 'u';
     const isMathTable =
-      firstCell === 'x' ||
-      firstCell === 't' ||
-      firstCell === 'u' ||
-      secondCell.includes("'") ||
-      secondCell.includes('f') ||
-      secondCell.includes('y') ||
-      hasArrows;
+      !isStatsTable &&
+      (hasArrows ||
+        isDerivativeLabel ||
+        (isVarAxis && (isFuncValueLabel || parsedTable.length >= 3)));
 
     if (isMathTable && (isVariationTable || isSignTable)) {
       return null;
@@ -815,7 +882,7 @@ const MarkdownTable: React.FC<{ blockText: string }> = ({ blockText }) => {
 
     const parsed: string[][] = [];
     for (const line of lines) {
-      if (/^\|[\s:-]+(?:\|[\s:-]+)*\|$/.test(line)) continue; // Skip separator row
+      if (/^\|[\s:]*-{2,}[\s|:-]*\|$/.test(line)) continue; // Skip separator row (single or multi-column)
       const cells = line
         .slice(1, -1)
         .split('|')
@@ -892,13 +959,13 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
 }) => {
   const processed = useMemo(() => preprocessText(content), [content]);
 
-  // Split into:
-  // 1. Block Math: `$$...$$`
-  // 2. Inline Math: `$...$`
-  // 3. Raw environments without dollar signs: `\begin{array}...\end{array}`, etc.
-  // 4. Markdown tables
+  // Split into (ordered so multi-line tables & environments match before inline $...$ inside cells):
+  // 1. Markdown tables (multi-column pipe tables)
+  // 2. Raw environments without dollar signs: `\begin{array}...\end{array}`, etc.
+  // 3. Block Math: `$$...$$`
+  // 4. Inline Math: `$...$`
   const tokenRegex =
-    /(\$\$[\s\S]+?\$\$|\$[\s\S]+?\$|\\*begin\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}[\s\S]+?\\*end\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}|(?:\|[^\n]+\|\s*\r?\n\s*\|[\s:-]+\|(?:\s*\r?\n\s*\|[^\n]+\|)*))/gi;
+    /((?:^|\n)[ \t]*\|[^\n]+\|\s*\r?\n[ \t]*\|[\s:]*-{2,}[\s|:-]*\|(?:\s*\r?\n[ \t]*\|[^\n]+\|)*|\\*begin\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}[\s\S]+?\\*end\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}|\$\$[\s\S]+?\$\$|\$[\s\S]+?\$)/gi;
 
   const parts = processed.split(tokenRegex);
 
@@ -912,7 +979,7 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
         if (!part) return null;
 
         // Markdown pipe table
-        if (/^\|[^\n]+\|\s*\r?\n\s*\|[\s:-]+\|/.test(part.trim())) {
+        if (/^\|[^\n]+\|\s*\r?\n\s*\|[\s:]*-{2,}[\s|:-]*\|/.test(part.trim())) {
           return <MarkdownTable key={index} blockText={part} />;
         }
 

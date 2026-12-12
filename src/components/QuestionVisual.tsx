@@ -78,15 +78,31 @@ function inferVisualTypeFromText(text?: string): QuestionVisualType | null {
     return 'geometry_pyramid';
   }
 
-  // 6. Nhận diện Bảng thống kê (chỉ khi đề bài thực sự có bảng số liệu, tránh gắn nhầm cho câu hỏi lý thuyết)
+  // 6. Nhận diện Bảng thống kê (cho câu hỏi bảng số liệu hoặc mẫu số liệu ghép nhóm chưa có bảng đính kèm)
+  const isAbstractIntervalFormula =
+    /\[\s*a\s*;\s*b\s*[\)\]]/i.test(text) &&
+    !lower.includes('cho bảng') &&
+    !lower.includes('bảng sau') &&
+    !lower.includes('bảng dưới');
+  const isInlineRawSample =
+    /cho mẫu số liệu\s*(?:gồm|:)?\s*\$?\s*\d+(?:\.\d+)?\s*[;,]\s*\d+/i.test(text) &&
+    !lower.includes('ghép nhóm');
+
   if (
-    lower.includes('bảng tần số') ||
-    lower.includes('bảng số liệu') ||
-    lower.includes('bảng thống kê') ||
-    lower.includes('bảng ghép nhóm') ||
-    lower.includes('cho bảng sau') ||
-    lower.includes('như bảng') ||
-    lower.includes('bảng dưới đây')
+    !isAbstractIntervalFormula &&
+    !isInlineRawSample &&
+    (lower.includes('bảng tần số') ||
+      lower.includes('bảng số liệu') ||
+      lower.includes('bảng thống kê') ||
+      lower.includes('bảng ghép nhóm') ||
+      lower.includes('bảng phân bố') ||
+      lower.includes('cho bảng sau') ||
+      lower.includes('như bảng') ||
+      lower.includes('bảng dưới đây') ||
+      lower.includes('bảng bên') ||
+      lower.includes('mẫu số liệu ghép nhóm') ||
+      lower.includes('số liệu ghép nhóm') ||
+      lower.includes('tần số ghép nhóm'))
   ) {
     return 'statistics_table';
   }
@@ -96,8 +112,16 @@ function inferVisualTypeFromText(text?: string): QuestionVisualType | null {
 
 function hasEmbeddedTable(text?: string): boolean {
   if (!text) return false;
-  if (/\\*begin\{(?:array|tabular)\}/i.test(text)) return true;
-  if (/\|[^\n]+\|\s*\r?\n\s*\|[\s:-]+\|/m.test(text)) return true;
+  if (/\|[^\n]+\|\s*\r?\n\s*\|[\s:]*-{2,}[\s|:-]*\|/m.test(text)) return true;
+  if (/\\*begin\{tabular\}/i.test(text)) return true;
+  if (
+    /\\*begin\{array\}/i.test(text) &&
+    !/searrow|nearrow|downarrow|uparrow|f'\s*\(|y'\s*&/i.test(text) &&
+    text.includes('&') &&
+    (text.includes('\\\\') || /\\cr\b/i.test(text))
+  ) {
+    return true;
+  }
   return false;
 }
 
@@ -149,7 +173,7 @@ export const QuestionVisual: React.FC<QuestionVisualProps> = ({
     case 'geometry_oxyz':
       return <FunctionPlot type="oxyz" title={caption} questionText={questionText} />;
     case 'statistics_table':
-      return <StatisticsTable />;
+      return <StatisticsTable questionText={questionText} caption={caption} />;
     case 'geometry_pyramid':
       return <GeometryDiagram />;
 

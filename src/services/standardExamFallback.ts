@@ -1988,12 +1988,12 @@ function buildGrade12ProbabilityExam(
     },
     {
       id: 'mc_5',
-      question: 'Cho bảng tần số ghép nhóm thời gian tự học (phút/ngày) của $40$ học sinh. Khoảng biến thiên của mẫu số liệu ghép nhóm bằng:',
+      question:
+        'Cho bảng tần số ghép nhóm thời gian tự học (phút/ngày) của $40$ học sinh như sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[30; 45)$ | $6$ |\n| $[45; 60)$ | $14$ |\n| $[60; 75)$ | $12$ |\n| $[75; 90)$ | $8$ |\n\nKhoảng biến thiên của mẫu số liệu ghép nhóm bằng:',
       options: ['A. $60$', 'B. $45$', 'C. $40$', 'D. $15$'],
       correctAnswer: 'A',
       points: 0.25,
-      visualType: 'statistics_table',
-      explanation: 'Khoảng biến thiên bằng hiệu giữa đầu mút phải của nhóm cuối và đầu mút trái của nhóm đầu.',
+      explanation: 'Khoảng biến thiên bằng hiệu giữa đầu mút phải của nhóm cuối và đầu mút trái của nhóm đầu: $R = 90 - 30 = 60$.',
     },
     {
       id: 'mc_6',
@@ -2078,12 +2078,12 @@ function buildGrade12ProbabilityExam(
     },
     {
       id: 'tf_3',
-      prompt: 'Xét bảng tần số ghép nhóm biểu diễn kết quả đo cân nặng của $40$ học sinh khối 12. Xét tính đúng sai:',
+      prompt:
+        'Xét bảng tần số ghép nhóm biểu diễn kết quả đo cân nặng (kg) của $40$ học sinh khối 12:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[45; 50)$ | $5$ |\n| $[50; 55)$ | $12$ |\n| $[55; 60)$ | $15$ |\n| $[60; 65)$ | $8$ |\n\nXét tính đúng sai của các khẳng định sau:',
       pointsPerSub: 0.25,
-      visualType: 'statistics_table',
       items: [
-        { key: 'a', statement: 'Khoảng tứ phân vị không bị ảnh hưởng bởi các giá trị bất thường quá lớn hoặc quá nhỏ ở hai đầu.', isCorrect: true },
-        { key: 'b', statement: 'Độ lệch chuẩn là căn bậc hai số học của phương sai.', isCorrect: true },
+        { key: 'a', statement: 'Nhóm chứa mốt của mẫu số liệu ghép nhóm trên là $[55; 60)$.', isCorrect: true },
+        { key: 'b', statement: 'Khoảng biến thiên của mẫu số liệu ghép nhóm bằng $20$.', isCorrect: true },
         { key: 'c', statement: 'Tứ phân vị thứ hai $Q_2$ trùng với trung vị $M_e$ của mẫu số liệu ghép nhóm.', isCorrect: true },
         { key: 'd', statement: 'Phương sai của một mẫu số liệu có thể nhận giá trị âm.', isCorrect: false },
       ],
@@ -2145,10 +2145,11 @@ function buildGrade12ProbabilityExam(
     {
       id: 'short_6',
       type: 'short_answer',
-      question: 'Cho mẫu số liệu có độ lệch chuẩn bằng $2.5$. Phương sai của mẫu số liệu đó bằng bao nhiêu?',
+      question:
+        'Cho bảng tần số ghép nhóm điểm kiểm tra Toán của $40$ học sinh:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[4; 5.5)$ | $4$ |\n| $[5.5; 7.0)$ | $12$ |\n| $[7.0; 8.5)$ | $18$ |\n| $[8.5; 10.0]$ | $6$ |\n\nTính khoảng biến thiên $R$ của mẫu số liệu ghép nhóm trên.',
       maxPoints: 0.5,
-      shortAnswerKey: '6.25',
-      rubric: [{ step: 'Bước 1', description: '$s^2 = 2.5^2 = 6.25$.', points: 0.5 }],
+      shortAnswerKey: '6',
+      rubric: [{ step: 'Bước 1', description: '$R = 10.0 - 4 = 6$.', points: 0.5 }],
     },
   ];
 

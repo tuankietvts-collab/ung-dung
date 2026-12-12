@@ -225,7 +225,7 @@ export default async function handler(req: any, res: any) {
     const effectiveTopic = scope.isRestricted && scope.allowedLabel ? scope.allowedLabel : topic;
 
     const systemInstruction = `Bạn là chuyên gia khảo thí và ra đề thi môn ${effectiveSubject} theo chuẩn GDPT 2018 của Bộ GD&ĐT Việt Nam.
-${isMathSubject ? 'CÔNG THỨC TOÁN HỌC: Bắt buộc viết bằng LaTeX chuẩn và bọc trong dấu đô la đơn $...$ (ví dụ: $f(x) = x^2 - 4x + 3$, phân số phải viết $\\dfrac{3n}{4}$, $\\dfrac{a+b}{2}$, tuyệt đối KHÔNG viết gạch chéo n/4 hay (a+b)/2). BẢNG THỐNG KÊ: Nếu câu hỏi có bảng tần số ghép nhóm, CHỈ hiển thị 2 cột Nhóm và Tần số (KHÔNG hiển thị cột Giá trị đại diện, Tần số tích lũy, Nhóm Mốt hay đáp số trung bình/trung vị/mốt).' : 'Nếu có công thức khoa học/toán học, hãy viết bằng LaTeX chuẩn $...$ (phân số dùng \\dfrac{a}{b}).'}
+${isMathSubject ? 'CÔNG THỨC TOÁN HỌC: Bắt buộc viết bằng LaTeX chuẩn và bọc trong dấu đô la đơn $...$ (ví dụ: $f(x) = x^2 - 4x + 3$, phân số phải viết $\\dfrac{3n}{4}$, $\\dfrac{a+b}{2}$, tuyệt đối KHÔNG viết gạch chéo n/4 hay (a+b)/2). BẢNG THỐNG KÊ: Khi câu hỏi nhắc đến mẫu số liệu ghép nhóm hoặc bảng tần số, BẮT BUỘC phải kèm bảng Markdown 2 cột cụ thể gồm Nhóm và Tần số (hoặc visualType: "statistics_table"), CHỈ hiển thị đúng 2 cột Nhóm và Tần số (KHÔNG thêm cột Giá trị đại diện, Tần số tích lũy, Nhóm Mốt hay đáp số trung bình/trung vị/mốt).' : 'Nếu có công thức khoa học/toán học, hãy viết bằng LaTeX chuẩn $...$ (phân số dùng \\dfrac{a}{b}).'}
 ${scope.directive}
 CHỈ TRẢ VỀ DUY NHẤT 1 CHUỖI JSON HỢP LỆ THEO SCHEMA YÊU CẦU. Không dùng markdown \`\`\`json.`;
 
