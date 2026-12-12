@@ -78,12 +78,27 @@ function inferVisualTypeFromText(text?: string): QuestionVisualType | null {
     return 'geometry_pyramid';
   }
 
-  // 6. Nhận diện Bảng thống kê
-  if (lower.includes('bảng tần số') || lower.includes('ghép nhóm') || lower.includes('bảng số liệu')) {
+  // 6. Nhận diện Bảng thống kê (chỉ khi đề bài thực sự có bảng số liệu, tránh gắn nhầm cho câu hỏi lý thuyết)
+  if (
+    lower.includes('bảng tần số') ||
+    lower.includes('bảng số liệu') ||
+    lower.includes('bảng thống kê') ||
+    lower.includes('bảng ghép nhóm') ||
+    lower.includes('cho bảng sau') ||
+    lower.includes('như bảng') ||
+    lower.includes('bảng dưới đây')
+  ) {
     return 'statistics_table';
   }
 
   return null;
+}
+
+function hasEmbeddedTable(text?: string): boolean {
+  if (!text) return false;
+  if (/\\*begin\{(?:array|tabular)\}/i.test(text)) return true;
+  if (/\|[^\n]+\|\s*\r?\n\s*\|[\s:-]+\|/m.test(text)) return true;
+  return false;
 }
 
 export const QuestionVisual: React.FC<QuestionVisualProps> = ({
@@ -97,6 +112,9 @@ export const QuestionVisual: React.FC<QuestionVisualProps> = ({
   const effectiveType = visualType || (forceAutoDetect ? inferVisualTypeFromText(questionText) : null);
 
   if (!effectiveType) return null;
+  if (effectiveType === 'statistics_table' && hasEmbeddedTable(questionText)) {
+    return null;
+  }
 
   switch (effectiveType) {
     // Bảng biến thiên

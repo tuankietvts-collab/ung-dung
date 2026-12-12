@@ -1,7 +1,8 @@
 import { Exam, ExamMatrixData } from '../types/exam';
 import { detectGradeFromFileName, detectTopicFromContent, getDefaultTopicForGrade } from './fileUploadService';
 import { safeParseGeminiResponse } from './safeJsonParser';
-import { buildStandardGdptExam } from './standardExamFallback';
+import { buildStandardGdptExam, enforceExamTopicScope } from './standardExamFallback';
+import { analyzeTopicScope } from './topicScope';
 
 export interface PromptExamRequest {
   grade: string;
@@ -112,12 +113,27 @@ export async function generateExamByPrompt(params: PromptExamRequest): Promise<E
           }
         }
 
-        return {
+        const rawExamObj: Exam = {
           ...exam,
           subject: effectiveSubject,
           id: `exam-${Date.now()}`,
           createdAt: new Date().toISOString().split('T')[0],
         };
+        return isMathSubject
+          ? enforceExamTopicScope(
+              rawExamObj,
+              {
+                grade: effectiveGrade,
+                topic: effectiveTopic,
+                promptCustom: params.promptCustom,
+              },
+              {
+                textbook: params.textbook,
+                part3Type: params.part3Type,
+                partsStructure: params.partsStructure,
+              }
+            )
+          : rawExamObj;
       }
     }
   } catch (err: any) {
@@ -158,9 +174,19 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
       : params.grade || detectedGrade || '11'
   ) as '10' | '11' | '12';
   const smartTopic = detectTopicFromContent(params.matrixFileName || '', combinedRawText, effectiveGrade);
+  const scopePreview = analyzeTopicScope({
+    grade: effectiveGrade,
+    topic: params.topic || params.matrix?.topic,
+    fileName: params.matrixFileName,
+    extractedText: combinedRawText,
+    detailedTopics: params.matrix?.detailedTopics,
+    rawMatrixText: params.matrix?.rawMatrixText,
+  });
 
   let effectiveTopic = params.topic || params.matrix?.topic;
-  if (
+  if (scopePreview.isSingleOrRestrictedScope && scopePreview.allowedModules.length > 0) {
+    effectiveTopic = scopePreview.allowedTopicLabel;
+  } else if (
     !effectiveTopic ||
     effectiveTopic.startsWith('Ma trận đề thi') ||
     effectiveTopic.startsWith('Ma trận bóc tách')
@@ -258,11 +284,28 @@ export async function generateExamByMatrix(params: MatrixExamRequest): Promise<E
           }
         }
 
-        return {
+        const rawExamObj: Exam = {
           ...exam,
           id: `exam-${Date.now()}`,
           createdAt: new Date().toISOString().split('T')[0],
         };
+        return enforceExamTopicScope(
+          rawExamObj,
+          {
+            grade: effectiveGrade,
+            topic: effectiveTopic,
+            fileName: params.matrixFileName,
+            extractedText: combinedRawText,
+            detailedTopics: params.matrix?.detailedTopics,
+            rawMatrixText: params.matrix?.rawMatrixText,
+          },
+          {
+            textbook: params.textbook || params.matrix?.textbook,
+            part3Type: effectivePart3Type,
+            partsStructure: effectivePartsStructure,
+            matrix: params.matrix,
+          }
+        );
       }
     }
   } catch (err: any) {
@@ -342,11 +385,25 @@ export async function recreateExamWithVariations(params: RecreateExamRequest): P
           }
         }
 
-        return {
+        const rawExamObj: Exam = {
           ...exam,
           id: `exam-recreated-${Date.now()}`,
           createdAt: new Date().toISOString().split('T')[0],
         };
+        return enforceExamTopicScope(
+          rawExamObj,
+          {
+            grade: effectiveGrade,
+            topic: params.originalExam ? params.originalExam.topic || smartTopic : smartTopic,
+            fileName: params.examFileName,
+            extractedText: params.extractedText,
+          },
+          {
+            textbook: params.textbook || params.originalExam?.textbook,
+            part3Type: params.part3Type || params.originalExam?.part3Type || 'short_answer',
+            partsStructure: params.partsStructure,
+          }
+        );
       }
     }
   } catch (err: any) {

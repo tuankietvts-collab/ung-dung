@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import * as XLSX from 'xlsx';
 import mammoth from 'mammoth';
 import { safeParseGeminiResponse } from './src/services/safeJsonParser';
+import { analyzeTopicScope } from './src/services/topicScope';
 
 dotenv.config();
 
@@ -614,21 +615,17 @@ function extractMatrixFromSheetText(sheetText: string, fileName: string): any {
     .slice(0, 35);
   const detailedTopics = topicCandidateLines.join('\n');
 
-  // Detect focused topic instead of generic label
-  let detectedTopic = `Ma trận đề thi môn Toán Lớp ${detectedGrade} (${fileName || 'tài liệu'})`;
-  if (detectedGrade === '12') {
-    const tList: string[] = [];
-    if (fullText.includes('khảo sát hàm số') || fullText.includes('cực trị') || fullText.includes('tiệm cận')) {
-      tList.push('Khảo Sát Hàm Số & Đạo Hàm');
-    }
-    if (fullText.includes('nguyên hàm') || fullText.includes('tích phân')) {
-      tList.push('Nguyên Hàm & Tích Phân');
-    }
-    if (fullText.includes('oxyz') || fullText.includes('tọa độ trong không gian') || fullText.includes('tọa độ không gian') || fullText.includes('mặt cầu')) {
-      tList.push('Hình Học Không Gian Oxyz');
-    }
-    if (tList.length > 0) detectedTopic = tList.join(', ');
-  }
+  // Detect focused topic strictly from file content instead of hardcoded defaults
+  const sheetScope = analyzeTopicScope({
+    grade: detectedGrade,
+    fileName,
+    extractedText: sheetText,
+    detailedTopics,
+  });
+  let detectedTopic =
+    sheetScope.allowedModules.length > 0
+      ? sheetScope.allowedTopicLabel
+      : `Ma trận đề thi môn Toán Lớp ${detectedGrade} (${fileName || 'tài liệu'})`;
 
   return {
     topic: detectedTopic,
@@ -717,11 +714,14 @@ app.post('/api/parse-matrix', async (req, res) => {
       lowerFileName.includes('toan12');
 
     if (!effectiveDetectedGrade || !hasExplicitNameGrade) {
-      if (/(^|[^0-9])11([^0-9]|$)/.test(lowerFileName) || /lớp\s*11|toán\s*11|khối\s*11/.test(combinedGradeText)) {
+      if (/(^|[^0-9])11([^0-9]|$)/.test(lowerFileName) || /lớp\s*11|toán\s*11|toan\s*11|khối\s*11|khoi\s*11/.test(combinedGradeText)) {
         effectiveDetectedGrade = '11';
-      } else if (/(^|[^0-9])10([^0-9]|$)/.test(lowerFileName) || /lớp\s*10|toán\s*10|khối\s*10/.test(combinedGradeText)) {
+      } else if (/(^|[^0-9])10([^0-9]|$)/.test(lowerFileName) || /lớp\s*10|toán\s*10|toan\s*10|khối\s*10|khoi\s*10/.test(combinedGradeText)) {
         effectiveDetectedGrade = '10';
-      } else if (/(^|[^0-9])12([^0-9]|$)/.test(lowerFileName) || /lớp\s*12|toán\s*12|khối\s*12/.test(combinedGradeText)) {
+      } else if (
+        /(^|[^0-9])12([^0-9]|$)/.test(lowerFileName) ||
+        /lớp\s*12|toán\s*12|toan\s*12|khối\s*12|khoi\s*12|ứng dụng đạo hàm|khảo sát hàm số|tính đơn điệu|tiệm cận|bảng biến thiên|nguyên hàm|tích phân|oxyz|tọa độ trong không gian/.test(combinedGradeText)
+      ) {
         effectiveDetectedGrade = '12';
       } else {
         effectiveDetectedGrade = algorithmicMatrix.grade || inputDetectedGrade || '11';
@@ -990,6 +990,19 @@ TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
     }
     parsedMatrix.rawMatrixText = (extractedText || rawText || algorithmicMatrix.rawMatrixText || '').slice(0, 12000);
 
+    // Ensure parsedMatrix.topic is strictly scoped to actual topics inside the uploaded matrix/outline
+    const matrixScope = analyzeTopicScope({
+      grade: finalGrade,
+      topic: parsedMatrix.topic,
+      fileName,
+      extractedText: extractedText || rawText,
+      detailedTopics: parsedMatrix.detailedTopics,
+      rawMatrixText: parsedMatrix.rawMatrixText,
+    });
+    if (matrixScope.isSingleOrRestrictedScope && matrixScope.allowedModules.length > 0) {
+      parsedMatrix.topic = matrixScope.allowedTopicLabel;
+    }
+
     return res.json({
       success: true,
       matrix: parsedMatrix,
@@ -1018,11 +1031,18 @@ app.post('/api/digitize-document', async (req, res) => {
 
     console.log(`[API /api/digitize-document] Processing document: ${fileName} (${mimeType || 'text'})`);
 
+    const docScope = analyzeTopicScope({
+      grade: targetGrade,
+      fileName,
+      extractedText,
+    });
+
     const promptInstruction = `
 Bạn là chuyên gia số hóa đề thi môn Toán và khảo thí GDPT 2018.
 Nhiệm vụ TỐI QUAN TRỌNG: Đọc kỹ toàn bộ tài liệu đính kèm (từ file "${fileName}") và xử lý CHÍNH XÁC theo đúng loại tài liệu:
 - TRƯỜNG HỢP A (Nếu tài liệu là ĐỀ THI CÓ SẴN các câu hỏi trắc nghiệm A, B, C, D / Đúng-Sai / Trả lời ngắn): Trích xuất và giữ nguyên 100% nội dung, công thức toán học và đáp án các câu hỏi của đề gốc.
-- TRƯỜNG HỢP B (Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP, CHUYÊN ĐỀ KIẾN THỨC, HOẶC DANH SÁCH DẠNG BÀI TẬP — ví dụ: Đề cương Hình học không gian Oxyz): KHÔNG trả về rỗng và TUYỆT ĐỐI KHÔNG tạo đề chung chung ngoài đề cương! Hãy đọc kỹ toàn bộ chuyên đề, công thức, dạng toán và bài tập trong đề cương rồi SOẠN NGAY một bộ đề thi chuẩn GDPT 2018 (gồm 12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn) BÁM SÁT 100% ĐÚNG CHỦ ĐỀ VÀ DẠNG BÀI TRONG ĐỀ CƯƠNG ĐÓ (ví dụ nếu đề cương là Hình học Oxyz thì 100% câu hỏi phải thuộc Oxyz, tuyệt đối không cho Khảo sát hàm số hay Tích phân).
+- TRƯỜNG HỢP B (Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP, CHUYÊN ĐỀ KIẾN THỨC, HOẶC DANH SÁCH DẠNG BÀI TẬP — ví dụ: Đề cương Hàm số hoặc Đề cương Hình học Oxyz): KHÔNG trả về rỗng và TUYỆT ĐỐI KHÔNG tạo đề chung chung ngoài đề cương! Hãy đọc kỹ toàn bộ chuyên đề, công thức, dạng toán và bài tập trong đề cương rồi SOẠN NGAY một bộ đề thi chuẩn GDPT 2018 (gồm 12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn) BÁM SÁT 100% ĐÚNG CHỦ ĐỀ VÀ DẠNG BÀI TRONG ĐỀ CƯƠNG ĐÓ!
+${docScope.strictPromptDirective}
 
 QUY TẮC CÔNG THỨC & NỘI DUNG BẮT BUỘC:
 1. Công thức Toán: Bọc TẤT CẢ công thức, ký hiệu toán học, biểu thức bằng cú pháp LaTeX chuẩn trong dấu đô-la đơn $...$ hoặc $$...$$ (Ví dụ: $f(x) = x^2 - 3x + 2$, $\\overrightarrow{AB}$, $(-\\infty; 2)$).
@@ -1102,7 +1122,9 @@ BẮT BUỘC trả về DUY NHẤT định dạng JSON thuần túy (không bọ
     const responseText = await callGeminiWithResilience(payload, {
       systemInstruction: `Bạn là chuyên gia số hóa đề thi và biên soạn đề theo đề cương môn Toán GDPT 2018.
 - Nếu file là ĐỀ THI CÓ SẴN câu hỏi: Trích xuất CHÍNH XÁC 100% câu hỏi, công thức LaTeX và đáp án từ đề gốc.
-- Nếu file là ĐỀ CƯƠNG ÔN TẬP / CHUYÊN ĐỀ (ví dụ Đề cương Hình học Oxyz): Soạn đầy đủ bộ đề thi GDPT 2018 (12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn chỉ điền 1 con số) bám sát 100% các chủ đề trong đề cương, tuyệt đối không lạc sang chuyên đề khác.\n${STRICT_JSON_SYSTEM_INSTRUCTION}`,
+- Nếu file là ĐỀ CƯƠNG ÔN TẬP / CHUYÊN ĐỀ: Soạn đầy đủ bộ đề thi GDPT 2018 (12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn chỉ điền 1 con số) bám sát 100% các chủ đề trong đề cương, tuyệt đối không lạc sang chuyên đề khác.
+${docScope.strictPromptDirective}
+${STRICT_JSON_SYSTEM_INSTRUCTION}`,
       responseMimeType: 'application/json',
       temperature: 0.1,
       maxOutputTokens: 16384,
@@ -1151,28 +1173,43 @@ BẮT BUỘC trả về DUY NHẤT định dạng JSON thuần túy (không bọ
       rubric: Array.isArray(es.rubric) ? es.rubric : undefined,
     }));
 
-    const activeParts = [mcList.length > 0, tfList.length > 0, essayList.length > 0].filter(Boolean).length;
+    const filteredMcList = docScope.isSingleOrRestrictedScope
+      ? mcList.filter((q: any) => docScope.isQuestionAllowed(`${q.question} ${(q.options || []).join(' ')}`, q.visualType))
+      : mcList;
+    const filteredTfList = docScope.isSingleOrRestrictedScope
+      ? tfList.filter((tf: any) =>
+          docScope.isQuestionAllowed(
+            `${tf.prompt} ${(tf.items || []).map((it: any) => it.statement).join(' ')}`,
+            tf.visualType
+          )
+        )
+      : tfList;
+    const filteredEssayList = docScope.isSingleOrRestrictedScope
+      ? essayList.filter((es: any) => docScope.isQuestionAllowed(es.question, es.visualType))
+      : essayList;
+
+    const activeParts = [filteredMcList.length > 0, filteredTfList.length > 0, filteredEssayList.length > 0].filter(Boolean).length;
     const partsStructure = activeParts === 1 ? '1_part' : activeParts === 2 ? '2_parts' : '3_parts';
 
     const formattedExam = {
       id: `exam-${Date.now()}`,
       title: parsed.title || `Đề thi số hóa từ ${fileName}`,
       examCode: parsed.examCode || `SH-${Math.floor(100 + Math.random() * 900)}`,
-      grade: parsed.grade || targetGrade,
+      grade: parsed.grade || docScope.grade || targetGrade,
       durationMinutes: parsed.durationMinutes || 45,
       totalPoints: parsed.totalPoints || 10,
       textbook: 'Kết Nối Tri Thức Với Cuộc Sống',
-      topic: parsed.topic || `Số hóa từ file: ${fileName}`,
+      topic: docScope.isSingleOrRestrictedScope ? docScope.allowedTopicLabel : (parsed.topic || `Số hóa từ file: ${fileName}`),
       createdAt: new Date().toISOString().split('T')[0],
       part3Type: parsed.part3Type || 'short_answer',
       partsCount: activeParts || 3,
       partsStructure,
-      multipleChoice: mcList,
-      trueFalseQuestions: tfList,
-      essays: essayList,
-      part1: mcList,
-      part2: tfList,
-      part3: essayList,
+      multipleChoice: filteredMcList,
+      trueFalseQuestions: filteredTfList,
+      essays: filteredEssayList,
+      part1: filteredMcList,
+      part2: filteredTfList,
+      part3: filteredEssayList,
       part4: [],
     };
 
@@ -1426,14 +1463,34 @@ app.post('/api/generate-exam', async (req, res) => {
       combinedText.includes('khối 12') ||
       combinedText.includes('khoi 12') ||
       combinedText.includes('oxyz') ||
-      combinedText.includes('tọa độ trong không gian')
+      combinedText.includes('tọa độ trong không gian') ||
+      combinedText.includes('ứng dụng đạo hàm') ||
+      combinedText.includes('khảo sát hàm số') ||
+      combinedText.includes('tính đơn điệu') ||
+      combinedText.includes('tiệm cận') ||
+      combinedText.includes('nguyên hàm') ||
+      combinedText.includes('tích phân')
     ) {
       effectiveGrade = '12';
     }
 
     let effectiveTopic = topic || activeMatrix?.topic || '';
+    const examScope = isMathSubject
+      ? analyzeTopicScope({
+          grade: effectiveGrade,
+          topic: effectiveTopic,
+          promptCustom,
+          fileName: matrixFileName || examFileName,
+          extractedText: extractedMatrixText || extractedExamText,
+          detailedTopics: activeMatrix?.detailedTopics,
+          rawMatrixText: activeMatrix?.rawMatrixText,
+        })
+      : null;
+
     if (isMathSubject) {
-      if (effectiveGrade === '11') {
+      if (examScope?.isSingleOrRestrictedScope && examScope.allowedModules.length > 0) {
+        effectiveTopic = examScope.allowedTopicLabel;
+      } else if (effectiveGrade === '11') {
         if (!effectiveTopic || effectiveTopic.includes('Lớp 12') || effectiveTopic.includes('Nguyên hàm') || effectiveTopic.includes('Tích phân') || effectiveTopic.includes('Oxyz')) {
           effectiveTopic = 'Lượng Giác, Dãy Số - Cấp Số Cộng/Nhân, Giới Hạn & Hình Học Không Gian';
         }
@@ -1446,6 +1503,7 @@ app.post('/api/generate-exam', async (req, res) => {
       effectiveTopic = `Ôn tập môn ${effectiveSubject} lớp ${effectiveGrade}`;
     }
 
+    const strictScopeDirective = examScope?.strictPromptDirective || '';
     let systemDirectives = '';
 
     // =========================================================================
@@ -1570,11 +1628,13 @@ ${originalExamContext}
 
     const prompt = `
 ${systemDirectives}
+${strictScopeDirective}
 
 ĐẶC BIỆT LƯU Ý VỀ CÔNG THỨC TOÁN HỌC & ĐỊNH DẠNG CÂU HỎI:
 - TUYỆT ĐỐI KHÔNG ghi 'Câu 1:', 'Câu 2:', 'Bài 1:' trong các trường 'question' hoặc 'prompt' vì hệ thống giao diện sẽ tự động đánh số thứ tự câu hỏi. Chỉ ghi trực tiếp nội dung bài toán (Ví dụ: "Cho hàm số bậc hai...", "Tập nghiệm của bất phương trình...").
-- Mọi công thức toán học, ký hiệu, phân số, tích phân, giới hạn, căn thức, vector PHẢI được viết bằng mã LaTeX chuẩn và bọc trong dấu đô-la đơn $...$ (ví dụ: $y = \\dfrac{2x+1}{x-1}$, $\\lim_{x \\to 1} f(x)$, $\\int_0^1 x^2\\,\\mathrm{d}x$, $(-\\infty; 2)$).
-- Các câu hỏi có thể kèm thuộc tính visualType: "variation_table_cubic" | "variation_table_rational" | "variation_table_quadratic" | "variation_table_quartic" | "sign_table" | "plot_cubic" | "plot_rational" | "plot_quadratic" | "plot_quartic" | "geometry_oxyz" | "geometry_pyramid" | "statistics_table" và visualCaption. BẮT BUỘC: Nếu câu hỏi nói về đồ thị ("có đồ thị như hình vẽ..."), gán visualType tương ứng ("plot_cubic", "plot_rational", "plot_quadratic"). Nếu câu hỏi nói về bảng biến thiên ("có bảng biến thiên như hình vẽ..."), gán visualType tương ứng ("variation_table_cubic", "variation_table_rational"). Nếu câu hỏi nói về bảng xét dấu, gán visualType: "sign_table".
+- Mọi công thức toán học, ký hiệu, phân số, tích phân, giới hạn, căn thức, vector PHẢI được viết bằng mã LaTeX chuẩn và bọc trong dấu đô-la đơn $...$ (ví dụ: $y = \\dfrac{2x+1}{x-1}$, $\\dfrac{3n}{4}$, $\\dfrac{a+b}{2}$, $\\lim_{x \\to 1} f(x)$, $\\int_0^1 x^2\\,\\mathrm{d}x$, $(-\\infty; 2)$). TUYỆT ĐỐI dùng $\\dfrac{a}{b}$ cho mọi phân số/biểu thức chia, KHÔNG viết dạng gạch chéo như 'n/4', '3n/4' hay '(a+b)/2'.
+- KHI ĐỀ BÀI CÓ BẢNG THỐNG KÊ / BẢNG TẦN SỐ GHÉP NHÓM: CHỈ hiển thị đúng 2 cột/dòng là Nhóm và Tần số (tuyệt đối KHÔNG thêm cột Giá trị đại diện, Tần số tích lũy, KHÔNG ghi chú Nhóm Mốt và KHÔNG hiển thị sẵn kết quả Số trung bình, Trung vị, Mốt hay Độ lệch chuẩn trong đề bài).
+- Các câu hỏi có thể kèm thuộc tính visualType: "variation_table_cubic" | "variation_table_rational" | "variation_table_quadratic" | "variation_table_quartic" | "sign_table" | "plot_cubic" | "plot_rational" | "plot_quadratic" | "plot_quartic" | "geometry_oxyz" | "geometry_pyramid" | "statistics_table" và visualCaption. BẮT BUỘC: Nếu câu hỏi nói về đồ thị ("có đồ thị như hình vẽ..."), gán visualType tương ứng ("plot_cubic", "plot_rational", "plot_quadratic"). Nếu câu hỏi nói về bảng biến thiên ("có bảng biến thiên như hình vẽ..."), gán visualType tương ứng ("variation_table_cubic", "variation_table_rational"). Nếu câu hỏi nói về bảng xét dấu, gán visualType: "sign_table". Chỉ gán visualType: "statistics_table" khi câu hỏi thực sự hỏi đọc/tính toán từ một bảng số liệu ghép nhóm (KHÔNG gán cho câu hỏi lý thuyết thuần túy).
 - Luôn đặt dấu cách giữa văn bản tiếng Việt và biểu thức toán.
 - Chú ý escape ký hiệu dấu gạch chéo ngược trong chuỗi JSON (ví dụ \\\\dfrac, \\\\lim).
 
@@ -1698,14 +1758,15 @@ Lưu ý: Chỉ cần xuất part1, part2, part3, part4 (KHÔNG cần lặp lại
       const systemInstructionForGen =
         mode === 'matrix'
           ? `Bạn là chuyên gia thẩm định và ra đề thi môn ${effectiveSubject} Việt Nam.
-Nhiệm vụ tối thượng: Tạo đề thi khớp 100% khối lớp (${effectiveGrade}), chủ đề, mức độ nhận thức và SỐ LƯỢNG CÂU HỎI TỪNG PHẦN của Ma trận đã cung cấp (Phần I: ${mcTargetCount}, Phần II: ${tfTargetCount}, Phần III: ${essayTargetCount}, Phần IV: ${part4TargetCount}). Tuyệt đối không thừa, không thiếu câu nào.
+Nhiệm vụ tối thượng: Tạo đề thi khớp 100% khối lớp (${effectiveGrade}), chủ đề "${effectiveTopic}", mức độ nhận thức và SỐ LƯỢNG CÂU HỎI TỪNG PHẦN của Ma trận/Đề cương đã cung cấp (Phần I: ${mcTargetCount}, Phần II: ${tfTargetCount}, Phần III: ${essayTargetCount}, Phần IV: ${part4TargetCount}). Tuyệt đối không thừa, không thiếu câu nào.
+${strictScopeDirective}
 ${isMathSubject ? 'Công thức toán học định dạng chuẩn LaTeX $...$.' : 'Nếu có công thức khoa học/ký hiệu thì định dạng chuẩn LaTeX $...$.'}
 ${STRICT_JSON_SYSTEM_INSTRUCTION}`
           : !isMathSubject
           ? `Bạn là chuyên gia sư phạm và khảo thí môn ${effectiveSubject} theo chương trình GDPT 2018 (bộ sách ${textbook}).
 Nhiệm vụ: Tạo đề ôn tập / kiểm tra môn ${effectiveSubject} lớp ${effectiveGrade} chính xác 100% kiến thức SGK môn ${effectiveSubject}, đúng chủ đề "${effectiveTopic}" và đúng số lượng câu từng phần giáo viên yêu cầu.
 ${STRICT_JSON_SYSTEM_INSTRUCTION}`
-          : `${SYSTEM_INSTRUCTION_EXAM_GEN}\n${STRICT_JSON_SYSTEM_INSTRUCTION}`;
+          : `${SYSTEM_INSTRUCTION_EXAM_GEN}\n${strictScopeDirective}\n${STRICT_JSON_SYSTEM_INSTRUCTION}`;
 
       const responseText = await callGeminiWithResilience(payload, {
         systemInstruction: systemInstructionForGen,
@@ -1904,6 +1965,18 @@ ${STRICT_JSON_SYSTEM_INSTRUCTION}`
         }
       }
 
+      // Strip any off-topic leaked questions before counting missing targets
+      if (examScope?.isSingleOrRestrictedScope) {
+        const mcText = (q: any) => `${q.question || ''} ${Array.isArray(q.options) ? q.options.join(' ') : ''}`;
+        const tfText = (q: any) => `${q.prompt || ''} ${Array.isArray(q.items) ? q.items.map((it: any) => it.statement || '').join(' ') : ''}`;
+        const esText = (q: any) => `${q.question || ''}`;
+        examData.multipleChoice = examData.multipleChoice.filter((q: any) => examScope.isQuestionAllowed(mcText(q), q.visualType));
+        examData.trueFalseQuestions = examData.trueFalseQuestions.filter((q: any) => examScope.isQuestionAllowed(tfText(q), q.visualType));
+        p3List = p3List.filter((q: any) => examScope.isQuestionAllowed(esText(q), q.visualType));
+        p4List = p4List.filter((q: any) => examScope.isQuestionAllowed(esText(q), q.visualType));
+        examData.topic = effectiveTopic;
+      }
+
       // If any non-zero target part is short of its required matrix count, run ONE targeted completion call
       const missingMc = Math.max(0, mcTargetCount - examData.multipleChoice.length);
       const missingTf = Math.max(0, tfTargetCount - examData.trueFalseQuestions.length);
@@ -1915,6 +1988,7 @@ ${STRICT_JSON_SYSTEM_INSTRUCTION}`
           console.log(`[API /api/generate-exam] Completing under-generated matrix parts: MC+${missingMc}, TF+${missingTf}, P3+${missingP3}, P4+${missingP4}`);
           const completionPrompt = `
 Bạn cần bổ sung CHÍNH XÁC các câu hỏi còn thiếu để khớp 100% ma trận Toán lớp ${effectiveGrade} (Chủ đề: "${effectiveTopic}").
+${strictScopeDirective}
 ${activeMatrix?.detailedTopics ? `Chi tiết chủ đề ma trận:\n${activeMatrix.detailedTopics}\n` : ''}
 CHỈ TRẢ VỀ JSON HỢP LỆ chứa đúng các mảng sau:
 - "part1": ĐÚNG ${missingMc} câu trắc nghiệm 4 lựa chọn (mỗi câu gồm question, options [A..,B..,C..,D..], correctAnswer, explanation). Nếu = 0 thì để [].
@@ -1924,27 +1998,39 @@ CHỈ TRẢ VỀ JSON HỢP LỆ chứa đúng các mảng sau:
 Lưu ý: Không trùng lặp ý tưởng với các câu đã có, viết công thức LaTeX chuẩn $...$.
 `;
           const compRaw = await callGeminiWithResilience(completionPrompt, {
-            systemInstruction: `${SYSTEM_INSTRUCTION_EXAM_GEN}\n${STRICT_JSON_SYSTEM_INSTRUCTION}`,
+            systemInstruction: `${SYSTEM_INSTRUCTION_EXAM_GEN}\n${strictScopeDirective}\n${STRICT_JSON_SYSTEM_INSTRUCTION}`,
             responseMimeType: 'application/json',
             temperature: 0.25,
             maxOutputTokens: 8192,
           });
           const compData = safeParseGeminiResponse(compRaw);
           if (missingMc > 0 && Array.isArray(compData.part1)) {
-            examData.multipleChoice.push(...compData.part1);
+            const validP1 = examScope?.isSingleOrRestrictedScope
+              ? compData.part1.filter((q: any) => examScope.isQuestionAllowed(`${q.question || ''} ${(q.options || []).join(' ')}`, q.visualType))
+              : compData.part1;
+            examData.multipleChoice.push(...validP1);
           }
           if (missingTf > 0 && Array.isArray(compData.part2)) {
-            examData.trueFalseQuestions.push(...compData.part2);
+            const validP2 = examScope?.isSingleOrRestrictedScope
+              ? compData.part2.filter((q: any) => examScope.isQuestionAllowed(`${q.prompt || ''} ${(q.items || []).map((it: any) => it.statement || '').join(' ')}`, q.visualType))
+              : compData.part2;
+            examData.trueFalseQuestions.push(...validP2);
           }
           if (missingP3 > 0 && Array.isArray(compData.part3)) {
-            p3List.push(...compData.part3.map((q: any, i: number) => ({
+            const validP3 = examScope?.isSingleOrRestrictedScope
+              ? compData.part3.filter((q: any) => examScope.isQuestionAllowed(q.question || '', q.visualType))
+              : compData.part3;
+            p3List.push(...validP3.map((q: any, i: number) => ({
               ...q,
               id: q.id || `sa_extra_${i + 1}`,
               type: effectivePart3Type,
             })));
           }
           if (missingP4 > 0 && Array.isArray(compData.part4)) {
-            p4List.push(...compData.part4.map((q: any, i: number) => ({
+            const validP4 = examScope?.isSingleOrRestrictedScope
+              ? compData.part4.filter((q: any) => examScope.isQuestionAllowed(q.question || '', q.visualType))
+              : compData.part4;
+            p4List.push(...validP4.map((q: any, i: number) => ({
               ...q,
               id: q.id || `essay_extra_${i + 1}`,
               type: 'essay',

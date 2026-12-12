@@ -3,17 +3,24 @@ import mammoth from 'mammoth';
 import * as XLSX from 'xlsx';
 
 function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrade?: string) {
+  const lowerName = fileName.toLowerCase();
   const combined = `${fileName} ${text}`.toLowerCase();
   let grade: '10' | '11' | '12' =
     inputGrade === '10' || inputGrade === '11' || inputGrade === '12' ? inputGrade : '11';
 
-  if (/(^|[^0-9])11([^0-9]|$)/.test(fileName) || /lớp\s*11|toán\s*11|khối\s*11/.test(combined)) {
+  const hasGrade12Cue =
+    /(^|[^0-9])12([^0-9]|$)/.test(lowerName) ||
+    /lớp\s*12|toán\s*12|toan\s*12|khối\s*12|khoi\s*12|oxyz|tọa độ trong không gian|nguyên hàm|tích phân|ứng dụng đạo hàm|khảo sát hàm số|tính đơn điệu|tiệm cận|bảng biến thiên/.test(
+      combined
+    );
+
+  if (/(^|[^0-9])11([^0-9]|$)/.test(lowerName) || /lớp\s*11|toán\s*11|toan\s*11|khối\s*11|khoi\s*11/.test(combined)) {
     grade = '11';
-  } else if (/(^|[^0-9])10([^0-9]|$)/.test(fileName) || /lớp\s*10|toán\s*10|khối\s*10/.test(combined)) {
+  } else if (/(^|[^0-9])10([^0-9]|$)/.test(lowerName) || /lớp\s*10|toán\s*10|toan\s*10|khối\s*10|khoi\s*10/.test(combined)) {
     grade = '10';
   } else if (
-    /(^|[^0-9])12([^0-9]|$)/.test(fileName) ||
-    /lớp\s*12|toán\s*12|khối\s*12|oxyz|tọa độ trong không gian|nguyên hàm|tích phân/.test(combined)
+    hasGrade12Cue ||
+    (/hàm số|cực trị|đồng biến|nghịch biến/.test(combined) && !/bậc hai|parabol|lượng giác/.test(combined))
   ) {
     grade = '12';
   }
@@ -21,22 +28,37 @@ function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrad
   let topic = '';
   if (grade === '12') {
     const t: string[] = [];
-    if (/khảo sát hàm số|cực trị|tiệm cận|tính đơn điệu/.test(combined)) t.push('Khảo Sát Hàm Số & Đạo Hàm');
-    if (/nguyên hàm|tích phân/.test(combined)) t.push('Nguyên Hàm & Tích Phân');
+    const hasFunctions =
+      /khảo sát hàm số|ứng dụng đạo hàm|tính đơn điệu|đồng biến|nghịch biến|cực trị|cực đại|cực tiểu|tiệm cận|bảng biến thiên|đồ thị hàm số|gtln|gtnn|giá trị lớn nhất|giá trị nhỏ nhất/.test(
+        combined
+      ) || (/hàm số/.test(combined) && !/bậc hai|lượng giác/.test(combined));
+    if (hasFunctions) t.push('Khảo Sát Hàm Số & Ứng Dụng Đạo Hàm');
+    if (/nguyên hàm|tích phân|diện tích hình phẳng|thể tích khối tròn xoay/.test(combined)) {
+      t.push('Nguyên Hàm & Tích Phân');
+    }
     if (/oxyz|tọa độ trong không gian|tọa độ không gian|mặt cầu|tích có hướng/.test(combined)) {
       t.push('Hình Học Không Gian Oxyz');
     }
-    if (/xác suất có điều kiện|bayes/.test(combined)) t.push('Xác Suất Có Điều Kiện & Thống Kê');
-    topic = t.length > 0 ? t.join(', ') : 'Khảo Sát Hàm Số, Nguyên Hàm - Tích Phân & Tọa Độ Oxyz';
+    if (/xác suất|bayes|mẫu số liệu|tứ phân vị|phương sai|độ lệch chuẩn|thống kê/.test(combined)) {
+      t.push('Xác Suất & Thống Kê');
+    }
+    topic = t.length > 0 ? t.join('; ') : 'Khảo Sát Hàm Số, Nguyên Hàm - Tích Phân & Tọa Độ Oxyz';
   } else if (grade === '11') {
     const t: string[] = [];
     if (/lượng giác/.test(combined)) t.push('Hàm Số & Phương Trình Lượng Giác');
     if (/cấp số|dãy số/.test(combined)) t.push('Dãy Số, Cấp Số Cộng & Cấp Số Nhân');
     if (/giới hạn|liên tục/.test(combined)) t.push('Giới Hạn & Hàm Số Liên Tục');
-    if (/song song|vuông góc|hình chóp|hình học/.test(combined)) t.push('Hình Học Không Gian');
-    topic = t.length > 0 ? t.join(', ') : 'Hàm số lượng giác, Cấp số cộng/nhân, Giới hạn & Quan hệ song song';
+    if (/mũ|logarit|lũy thừa/.test(combined)) t.push('Hàm Số Mũ & Logarit');
+    if (/xác suất|thống kê|mẫu số liệu/.test(combined)) t.push('Thống Kê & Xác Suất');
+    if (/song song|vuông góc|hình chóp|hình học|không gian/.test(combined)) t.push('Hình Học Không Gian');
+    topic = t.length > 0 ? t.join('; ') : 'Hàm số lượng giác, Cấp số cộng/nhân, Giới hạn & Quan hệ song song';
   } else {
-    topic = 'Mệnh đề - Tập hợp, Bất phương trình, Hàm số bậc 2 & Vectơ';
+    const t: string[] = [];
+    if (/mệnh đề|tập hợp|bất phương trình bậc nhất/.test(combined)) t.push('Mệnh Đề, Tập Hợp & Hệ BPT');
+    if (/hàm số bậc hai|parabol|tam thức bậc hai|hàm số/.test(combined)) t.push('Hàm Số Bậc Hai & Tam Thức Bậc Hai');
+    if (/vectơ|vector|hệ thức lượng|oxy/.test(combined)) t.push('Hệ Thức Lượng & Tọa Độ Oxy');
+    if (/xác suất|tổ hợp|thống kê/.test(combined)) t.push('Đại Số Tổ Hợp & Xác Suất');
+    topic = t.length > 0 ? t.join('; ') : 'Mệnh đề - Tập hợp, Bất phương trình, Hàm số bậc 2 & Vectơ';
   }
 
   return { grade, topic };

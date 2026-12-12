@@ -10,16 +10,361 @@ export interface MathRendererProps {
   block?: boolean;
 }
 
+const UNIT_FRACTION_REGEX = /^(?:k?m|c?m|mm|rad|g|kg|mg|l|ml|v|kv|a|ma|j|kj|n|w|kw|h|p|s|mol|lít|lit)\/(?:s|h|ph|phút|min|m|m\^2|m\^3|cm\^2|cm\^3|mol|l|lít|kg|g)$/i;
+
+function restoreMangledControlChars(str: string): string {
+  return str
+    .replace(/\x0c(?=rac\b|loat\b|actor\b|oot\b)/gi, '\\f')
+    .replace(/\x08(?=ar\b|eta\b|inom\b|oldsymbol\b|matrix\b|ullet\b|ox\b|ig\b)/gi, '\\b')
+    .replace(/\x0d(?=ight\b|ho\b|angle\b)/gi, '\\r')
+    .replace(/\t(?=ext\b|heta\b|imes\b|an\b|au\b|riangle\b|ilde\b|op\b|o\b)/gi, '\\t');
+}
+
+function findMatchingOpen(str: string, closeIdx: number, openChar: string, closeChar: string): number {
+  let depth = 0;
+  for (let i = closeIdx; i >= 0; i--) {
+    const ch = str[i];
+    if (ch === closeChar) depth++;
+    else if (ch === openChar) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function findMatchingClose(str: string, openIdx: number, openChar: string, closeChar: string): number {
+  let depth = 0;
+  for (let i = openIdx; i < str.length; i++) {
+    const ch = str[i];
+    if (ch === openChar) depth++;
+    else if (ch === closeChar) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function convertSqrtCalls(expr: string): string {
+  let out = expr;
+  const regex = /(^|[^\\a-zA-Z])sqrt\s*\(/g;
+  let guard = 0;
+  while (guard++ < 30) {
+    regex.lastIndex = 0;
+    const m = regex.exec(out);
+    if (!m) break;
+    const openIdx = out.indexOf('(', m.index + m[1].length);
+    const closeIdx = findMatchingClose(out, openIdx, '(', ')');
+    if (closeIdx === -1) break;
+    const inner = out.slice(openIdx + 1, closeIdx);
+    out = out.slice(0, m.index + m[1].length) + `\\sqrt{${inner}}` + out.slice(closeIdx + 1);
+  }
+  return out;
+}
+
+function parseLeftOperand(expr: string, slashIdx: number): { start: number; content: string; isParenGroup: boolean } | null {
+  let end = slashIdx - 1;
+  while (end >= 0 && expr[end] === ' ') end--;
+  if (end < 0) return null;
+
+  if (expr[end] === ')') {
+    const openIdx = findMatchingOpen(expr, end, '(', ')');
+    if (openIdx === -1) return null;
+    // Check if attached to a function name or \left(
+    let prefixStart = openIdx;
+    const before = expr.slice(0, openIdx);
+    const leftCmdMatch = before.match(/\\left\s*$/);
+    if (leftCmdMatch) {
+      prefixStart = openIdx - leftCmdMatch[0].length;
+      const fnMatch = expr.slice(0, prefixStart).match(/(?:\\[a-zA-Z]+|[a-zA-Z])+\s*$/);
+      if (fnMatch) {
+        prefixStart -= fnMatch[0].length;
+        return { start: prefixStart, content: expr.slice(prefixStart, end + 1), isParenGroup: false };
+      }
+      return { start: prefixStart, content: expr.slice(openIdx + 1, end).trim(), isParenGroup: true };
+    }
+    const fnMatch = before.match(/(?:\\[a-zA-Z]+|[a-zA-Z])\s*$/);
+    // Only treat as function call if followed directly by identifier letters like f(x), sin(x), not + (a+b) or = (a+b)
+    if (fnMatch && /[a-zA-Z]$/.test(before.trimEnd())) {
+      prefixStart = openIdx - fnMatch[0].length;
+      return { start: prefixStart, content: expr.slice(prefixStart, end + 1), isParenGroup: false };
+    }
+    return { start: openIdx, content: expr.slice(openIdx + 1, end).trim(), isParenGroup: true };
+  }
+
+  // Walk backwards across a single product/atom term: digits, vars, \cmd, ^{...}, _{...}
+  let idx = end;
+  let moved = false;
+  while (idx >= 0) {
+    const ch = expr[idx];
+    if (ch === '}') {
+      const openBrace = findMatchingOpen(expr, idx, '{', '}');
+      if (openBrace === -1) break;
+      idx = openBrace - 1;
+      moved = true;
+      continue;
+    }
+    if (ch === ' ') {
+      // Allow spaces only between tokens inside the same term? Stop at space so `x + a/b` only takes `a`.
+      break;
+    }
+    if (/[a-zA-Z0-9._^']/.test(ch)) {
+      idx--;
+      moved = true;
+      continue;
+    }
+    if (ch === '\\') {
+      idx--;
+      moved = true;
+      continue;
+    }
+    break;
+  }
+
+  // Include a preceding backslash for a command like \pi, \Delta
+  const start = idx + 1;
+  if (!moved || start > end) return null;
+  const rawToken = expr.slice(start, end + 1).trim();
+  if (!rawToken || /^[-+=<>~]$/.test(rawToken)) return null;
+  return { start, content: rawToken, isParenGroup: false };
+}
+
+function parseRightOperand(expr: string, slashIdx: number): { end: number; content: string } | null {
+  let start = slashIdx + 1;
+  while (start < expr.length && expr[start] === ' ') start++;
+  if (start >= expr.length) return null;
+
+  // Handle \left( ... \right)
+  if (expr.slice(start).startsWith('\\left(')) {
+    const parenOpen = start + 5;
+    let depth = 0;
+    for (let i = parenOpen; i < expr.length; i++) {
+      if (expr[i] === '(') depth++;
+      else if (expr[i] === ')') {
+        depth--;
+        if (depth === 0) {
+          const inner = expr.slice(parenOpen + 1, i).replace(/\\right\s*$/, '').trim();
+          return { end: i, content: inner };
+        }
+      }
+    }
+  }
+
+  if (expr[start] === '(') {
+    const closeIdx = findMatchingClose(expr, start, '(', ')');
+    if (closeIdx === -1) return null;
+    // Check if raised to a power like (x+1)^2
+    if (expr[closeIdx + 1] === '^' || expr[closeIdx + 1] === '_') {
+      let idx = closeIdx + 1;
+      while (idx < expr.length) {
+        if (expr[idx] === '{') {
+          const c = findMatchingClose(expr, idx, '{', '}');
+          if (c === -1) break;
+          idx = c + 1;
+          continue;
+        }
+        if (/[a-zA-Z0-9._^+-]/.test(expr[idx])) {
+          idx++;
+          continue;
+        }
+        break;
+      }
+      return { end: idx - 1, content: expr.slice(start, idx) };
+    }
+    return { end: closeIdx, content: expr.slice(start + 1, closeIdx).trim() };
+  }
+
+  // Walk forward across a single product/atom term: optional \cmd, vars, digits, ^{...}, _{...}, fn(x)
+  let idx = start;
+  let moved = false;
+  while (idx < expr.length) {
+    const ch = expr[idx];
+    if (ch === '\\') {
+      idx++;
+      while (idx < expr.length && /[a-zA-Z]/.test(expr[idx])) idx++;
+      moved = true;
+      continue;
+    }
+    if (ch === '{') {
+      const closeBrace = findMatchingClose(expr, idx, '{', '}');
+      if (closeBrace === -1) break;
+      idx = closeBrace + 1;
+      moved = true;
+      continue;
+    }
+    if (ch === '(' && moved) {
+      // Attached call like sin(x) or f(x)
+      const closeParen = findMatchingClose(expr, idx, '(', ')');
+      if (closeParen !== -1) {
+        idx = closeParen + 1;
+        moved = true;
+        continue;
+      }
+      break;
+    }
+    if (/[a-zA-Z0-9._^']/.test(ch)) {
+      idx++;
+      moved = true;
+      continue;
+    }
+    break;
+  }
+
+  const end = idx - 1;
+  if (!moved || end < start) return null;
+  const rawToken = expr.slice(start, end + 1).trim();
+  if (!rawToken) return null;
+  return { end, content: rawToken };
+}
+
+function convertSlashFractions(expr: string, fracCmd: '\\dfrac' | '\\frac' = '\\dfrac'): string {
+  // 1. Protect \text{...}, \mathrm{...}, \operatorname{...}, \textbf{...}, \textit{...}, \begin{...}...\end{...}, ^{...}, _{...}
+  const protectedChunks: string[] = [];
+  let work = expr;
+
+  // Mask \begin{...}...\end{...}
+  work = work.replace(/\\begin\{([a-zA-Z*]+)\}[\s\S]*?\\end\{\1\}/g, (match) => {
+    const key = `@@PROT_${protectedChunks.length}@@`;
+    protectedChunks.push(match);
+    return key;
+  });
+
+  // Mask \text{...}, \mathrm{...}, \operatorname{...}, \textbf{...}, \textit{...}
+  const textCmdRegex = /\\(?:text|mathrm|operatorname|textbf|textit)\s*\{/g;
+  let guard = 0;
+  while (guard++ < 40) {
+    textCmdRegex.lastIndex = 0;
+    const m = textCmdRegex.exec(work);
+    if (!m) break;
+    const openBrace = work.indexOf('{', m.index);
+    const closeBrace = findMatchingClose(work, openBrace, '{', '}');
+    if (closeBrace === -1) break;
+    const full = work.slice(m.index, closeBrace + 1);
+    const key = `@@PROT_${protectedChunks.length}@@`;
+    protectedChunks.push(full);
+    work = work.slice(0, m.index) + key + work.slice(closeBrace + 1);
+  }
+
+  // Mask ^{...} and _{...}, converting simple slash fractions inside them to small \frac{}{}
+  const scriptRegex = /([\^_])\s*\{/g;
+  guard = 0;
+  while (guard++ < 60) {
+    scriptRegex.lastIndex = 0;
+    const m = scriptRegex.exec(work);
+    if (!m) break;
+    const openBrace = work.indexOf('{', m.index);
+    const closeBrace = findMatchingClose(work, openBrace, '{', '}');
+    if (closeBrace === -1) break;
+    const inner = work.slice(openBrace + 1, closeBrace);
+    const normalizedInner = inner.includes('/') ? convertSlashFractions(inner, '\\frac') : inner;
+    const key = `@@PROT_${protectedChunks.length}@@`;
+    protectedChunks.push(`${m[1]}{${normalizedInner}}`);
+    work = work.slice(0, m.index) + key + work.slice(closeBrace + 1);
+  }
+
+  // 2. Replace A / B with fracCmd{A}{B}
+  let scanFrom = 0;
+  let safety = 0;
+  while (safety++ < 40) {
+    const slashIdx = work.indexOf('/', scanFrom);
+    if (slashIdx === -1) break;
+
+    if (work[slashIdx - 1] === '\\' || work[slashIdx + 1] === '\\' || work[slashIdx + 1] === '/') {
+      scanFrom = slashIdx + 1;
+      continue;
+    }
+
+    const left = parseLeftOperand(work, slashIdx);
+    const right = parseRightOperand(work, slashIdx);
+    if (!left || !right) {
+      scanFrom = slashIdx + 1;
+      continue;
+    }
+
+    const pair = `${left.content.replace(/\s+/g, '')}/${right.content.replace(/\s+/g, '')}`;
+    if (UNIT_FRACTION_REGEX.test(pair)) {
+      scanFrom = slashIdx + 1;
+      continue;
+    }
+
+    // Ignore placeholder artifacts
+    if (left.content.includes('@@PROT_') && !left.isParenGroup && right.content.includes('@@PROT_')) {
+      scanFrom = slashIdx + 1;
+      continue;
+    }
+
+    const replacement = `${fracCmd}{${left.content}}{${right.content}}`;
+    work = work.slice(0, left.start) + replacement + work.slice(right.end + 1);
+    scanFrom = left.start + replacement.length;
+  }
+
+  // Restore protected chunks (reverse order in case any chunk contains an earlier placeholder)
+  for (let i = protectedChunks.length - 1; i >= 0; i--) {
+    work = work.split(`@@PROT_${i}@@`).join(protectedChunks[i]);
+  }
+  return work;
+}
+
+function upgradeTopLevelFrac(expr: string): string {
+  // Upgrade \frac{...}{...} -> \dfrac{...}{...} ONLY outside ^{...}, _{...}, \text{...}, and nested \frac arguments
+  let out = '';
+  let i = 0;
+  while (i < expr.length) {
+    if ((expr[i] === '^' || expr[i] === '_') && expr[i + 1] === '{') {
+      const close = findMatchingClose(expr, i + 1, '{', '}');
+      if (close !== -1) {
+        out += expr.slice(i, close + 1);
+        i = close + 1;
+        continue;
+      }
+    }
+    const skipMatch = expr.slice(i).match(/^\\(?:text|mathrm|operatorname|textbf|textit)\s*\{/);
+    if (skipMatch) {
+      const open = expr.indexOf('{', i);
+      const close = findMatchingClose(expr, open, '{', '}');
+      if (close !== -1) {
+        out += expr.slice(i, close + 1);
+        i = close + 1;
+        continue;
+      }
+    }
+    if (expr.startsWith('\\frac', i) && !/[a-zA-Z]/.test(expr[i + 5] || '')) {
+      let j = i + 5;
+      while (j < expr.length && expr[j] === ' ') j++;
+      if (expr[j] === '{') {
+        const close1 = findMatchingClose(expr, j, '{', '}');
+        if (close1 !== -1) {
+          let k = close1 + 1;
+          while (k < expr.length && expr[k] === ' ') k++;
+          if (expr[k] === '{') {
+            const close2 = findMatchingClose(expr, k, '{', '}');
+            if (close2 !== -1) {
+              out += `\\dfrac${expr.slice(j, close2 + 1)}`;
+              i = close2 + 1;
+              continue;
+            }
+          }
+        }
+      }
+    }
+    out += expr[i];
+    i++;
+  }
+  return out;
+}
+
 /**
  * Normalizes text and math expressions:
  * 1. Fixes common corrupted LaTeX like `(a e 0)` -> `$(a \ne 0)$`
  * 2. Fixes glued words without spaces around parentheses, brackets and dollar signs
- * 3. Ensures proper space between Vietnamese text and math formulas
+ * 3. Wraps unwrapped LaTeX commands and standalone math symbols in `$...$`
+ * 4. Ensures proper space between Vietnamese text and math formulas
  */
 function preprocessText(raw: string): string {
   if (!raw) return '';
 
-  let text = String(raw);
+  let text = restoreMangledControlChars(String(raw));
 
   // 0. Bỏ triệt để bảng biến thiên và bảng xét dấu dạng array thô trong câu hỏi
   // vì đã có component QuestionVisual (VariationTable) chuyên trách hiển thị ở phía dưới.
@@ -46,7 +391,7 @@ function preprocessText(raw: string): string {
   text = text.replace(/\(\s*a\s*\\?ne\s*0\s*\)/gi, () => '$(a \\ne 0)$');
   text = text.replace(/\(\s*a\s*\\?neq\s*0\s*\)/gi, () => '$(a \\ne 0)$');
 
-  // 2. Comprehensive Vietnamese glued words fix (e.g. `(a e 0)cóđồthịđi qua` -> `(a \ne 0) có đồ thị đi qua`)
+  // 2. Comprehensive Vietnamese glued words fix
   text = text.replace(/cóđồthịđi/gi, ' có đồ thị đi ');
   text = text.replace(/cóđồthị/gi, ' có đồ thị ');
   text = text.replace(/đồthịđi/gi, ' đồ thị đi ');
@@ -74,37 +419,209 @@ function preprocessText(raw: string): string {
   text = text.replace(/tựluận/gi, ' tự luận ');
   text = text.replace(/trảlờingắn/gi, ' trả lời ngắn ');
 
-  // 3. Insert space between closing delimiters and Vietnamese words
-  // e.g. `$(C)$có` -> `$(C)$ có`, `(H)và` -> `(H) và`, `)có` -> `) có`
+  // 3. Normalize standard LaTeX delimiters before plain-text pass
+  text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => `$$${math}$$`);
+  text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => `$${math}$`);
+
+  // 4. Only on plain-text segments (outside $$...$$, $...$, \begin{...}...\end{...}):
+  // wrap unwrapped LaTeX commands, math slash expressions like (a+b)/2 or 3n/4, and Unicode math symbols
+  const mathSplitter = /(\$\$[\s\S]+?\$\$|\$[\s\S]+?\$|\\*begin\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}[\s\S]+?\\*end\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\})/gi;
+  const segments = text.split(mathSplitter);
+  text = segments
+    .map((seg, idx) => {
+      if (idx % 2 === 1) return seg; // Already delimited math or environment
+
+      let plain = seg;
+      // Combining macron like x̄ -> $\bar{x}$
+      plain = plain.replace(/([a-zA-Z])\u0304/g, (_, ch) => `$\\bar{${ch}}$`);
+
+      // Wrap unwrapped LaTeX fraction/root/accent commands
+      plain = plain.replace(
+        /(\\(?:d?frac|tfrac)\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}|\\(?:sqrt|bar|overline|vec|overrightarrow|widehat)\s*\{[^{}]*\})/g,
+        (m) => `$${m}$`
+      );
+
+      // Wrap clear parenthesized math fractions outside $: e.g. (a + b)/2, (x - 1)/(x + 1)
+      plain = plain.replace(
+        /\(([^()\n]{1,40})\)\s*\/\s*(?:\(([^()\n]{1,40})\)|(\d+|[a-zA-Z](?:_[a-zA-Z0-9]+)?(?:\^[0-9]+)?))/g,
+        (full, num, denParen, denAtom) => {
+          const den = denParen ?? denAtom;
+          // Skip ordinary Vietnamese prose in parentheses like "(hoặc câu)/2"
+          if (/[\u00C0-\u024F\u1EA0-\u1EF9]/.test(num) || /[\u00C0-\u024F\u1EA0-\u1EF9]/.test(den)) {
+            return full;
+          }
+          return `$\\dfrac{${num.trim()}}{${den.trim()}}$`;
+        }
+      );
+
+      // Wrap clear math variable/digit slash fractions outside $: e.g. 3n/4, n/4, n/2 (avoid Vietnamese text, dates, units)
+      plain = plain.replace(
+        /(^|[\s(=,;:])(\d*[a-z](?:_[a-z0-9]+)?)\s*\/\s*(\d+)(?=$|[\s).,;:?!])/g,
+        (_, lead, num, den) => `${lead}$\\dfrac{${num}}{${den}}$`
+      );
+
+      // Wrap standalone unwrapped LaTeX symbol commands
+      plain = plain.replace(
+        /(\\(?:le|leq|ge|geq|ne|neq|approx|pm|mp|infty|times|cdot|in|notin|subset|subseteq|cup|cap|emptyset|forall|exists|Rightarrow|Leftrightarrow|to|pi|Delta|alpha|beta|gamma|theta|varphi|omega|lambda|sigma|mu|sum|int)\b)/g,
+        (m) => `$${m}$`
+      );
+
+      // Wrap isolated Unicode math operators/symbols so they render crisply in KaTeX serif
+      plain = plain.replace(/([≤≥≠≈±∞∈∉⊂⊆∪∩∅∀∃⇒⇔→])/g, (sym) => `$${sym}$`);
+
+      return plain;
+    })
+    .join('');
+
+  // 5. Insert space between closing delimiters and Vietnamese words
   text = text.replace(/\$([^\$]+)\$([a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9])/gu, (_, math, word) => `$${math}$ ${word}`);
   text = text.replace(/([a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9])\$([^\$]+)\$/gu, (_, word, math) => `${word} $${math}$`);
   text = text.replace(/\)(?=[a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9])/gu, ') ');
   text = text.replace(/([a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9])\(/gu, (_, word) => `${word} (`);
   text = text.replace(/\}(?=[a-zA-Z\u00C0-\u024F\u1EA0-\u1EF9])/gu, '} ');
 
-  // 4. Normalize standard LaTeX delimiters
-  text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, math) => `$$${math}$$`);
-  text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, math) => `$${math}$`);
-
-  // 5. Clean extra spaces
+  // 6. Clean extra spaces
   text = text.replace(/[ \t]{2,}/g, ' ');
 
   return text;
 }
 
 /**
- * Sanitizes math formulas for standard KaTeX rendering.
+ * Sanitizes math formulas for standard KaTeX rendering:
+ * - Restores control chars & replaces Unicode/ASCII math operators with KaTeX commands
+ * - Converts slash fractions (`n/4`, `3n/4`, `(a+b)/2`) into true vertical LaTeX `\dfrac{...}{...}`
+ * - Preserves `\dfrac` crisp vertical rendering at top level
  */
 function sanitizeFormula(raw: string): string {
   if (!raw) return '';
-  return raw
-    .trim()
-    .replace(/\\dfrac/g, '\\frac')
-    .replace(/\s+/g, ' ');
+  let expr = restoreMangledControlChars(raw).trim();
+
+  // Combining macron inside math: x̄ -> \bar{x}
+  expr = expr.replace(/([a-zA-Z])\u0304/g, '\\bar{$1}');
+
+  // Replace Unicode math characters with clean KaTeX LaTeX equivalents
+  const unicodeMap: Array<[RegExp, string]> = [
+    [/≤/g, '\\le '],
+    [/≥/g, '\\ge '],
+    [/≠/g, '\\ne '],
+    [/≈/g, '\\approx '],
+    [/±/g, '\\pm '],
+    [/×/g, '\\times '],
+    [/÷/g, '\\div '],
+    [/∞/g, '\\infty '],
+    [/∈/g, '\\in '],
+    [/∉/g, '\\notin '],
+    [/⊆/g, '\\subseteq '],
+    [/⊂/g, '\\subset '],
+    [/∪/g, '\\cup '],
+    [/∩/g, '\\cap '],
+    [/∅/g, '\\emptyset '],
+    [/∀/g, '\\forall '],
+    [/∃/g, '\\exists '],
+    [/⇔/g, '\\Leftrightarrow '],
+    [/⇒/g, '\\Rightarrow '],
+    [/→/g, '\\to '],
+    [/°/g, '^{\\circ}'],
+    [/π/g, '\\pi '],
+    [/α/g, '\\alpha '],
+    [/β/g, '\\beta '],
+    [/γ/g, '\\gamma '],
+    [/Δ/g, '\\Delta '],
+    [/δ/g, '\\delta '],
+    [/θ/g, '\\theta '],
+    [/φ/g, '\\varphi '],
+    [/ω/g, '\\omega '],
+    [/λ/g, '\\lambda '],
+    [/μ/g, '\\mu '],
+    [/σ/g, '\\sigma '],
+    [/∑/g, '\\sum '],
+    [/∫/g, '\\int '],
+    [/·/g, '\\cdot '],
+    [/²/g, '^2'],
+    [/³/g, '^3'],
+  ];
+  for (const [re, rep] of unicodeMap) {
+    expr = expr.replace(re, rep);
+  }
+
+  // Replace ASCII math operators cleanly
+  expr = expr
+    .replace(/<=>|<->/g, '\\Leftrightarrow ')
+    .replace(/=>/g, '\\Rightarrow ')
+    .replace(/->/g, '\\to ')
+    .replace(/<=/g, '\\le ')
+    .replace(/>=/g, '\\ge ')
+    .replace(/!=|<>/g, '\\ne ')
+    .replace(/\+\/-|\+-/g, '\\pm ')
+    .replace(/~=/g, '\\approx ');
+
+  // Convert sqrt(...) to \sqrt{...}
+  expr = convertSqrtCalls(expr);
+
+  // Convert slash fractions (`n/4`, `3n/4`, `(a+b)/2`, etc.) into vertical LaTeX fractions
+  if (expr.includes('/')) {
+    expr = convertSlashFractions(expr, '\\dfrac');
+  }
+
+  // Upgrade top-level \frac to crisp \dfrac (outside superscripts/subscripts/nested fractions)
+  if (expr.includes('\\frac')) {
+    expr = upgradeTopLevelFrac(expr);
+  }
+
+  return expr.replace(/\s+/g, ' ').trim();
 }
 
 /**
- * Renders an array environment (Bảng xét dấu / Bảng biến thiên) as a crisp,
+ * Cleans a statistics/grouped-frequency table so ONLY Group ("Nhóm") and Frequency ("Tần số")
+ * remain—removing "Giá trị đại diện", "Tần số tích lũy", "(Nhóm Mốt)", and summary metrics.
+ */
+function filterStatisticsTableRows(rows: string[][]): string[][] {
+  if (rows.length < 2) return rows;
+
+  const headerRow = rows[0];
+  const headerJoined = headerRow.join(' ').toLowerCase();
+  const isStatsTable =
+    /tần\s*số|nhóm|giá\s*trị\s*đại\s*diện|tích\s*lũy|cf_?i|n_?i|c_?i/i.test(headerJoined) &&
+    !/x\s*&|f'\s*\(|y'\s*&/i.test(headerJoined);
+
+  if (!isStatsTable) return rows;
+
+  // Identify columns to drop (Giá trị đại diện, Tần số tích lũy, etc.)
+  const dropColIndices = new Set<number>();
+  headerRow.forEach((cell, idx) => {
+    const c = cell.replace(/[\$\\{}]/g, '').toLowerCase();
+    if (
+      /giá\s*trị\s*đại\s*diện|đại\s*diện|tần\s*số\s*tích\s*lũy|tích\s*lũy|cf_?i|\bc_i\b/i.test(c)
+    ) {
+      dropColIndices.add(idx);
+    }
+  });
+
+  return rows
+    .filter((row, rIdx) => {
+      if (rIdx === 0) return true;
+      const joined = row.join(' ').toLowerCase();
+      // Drop summary result rows if present inside table
+      if (/số\s*trung\s*bình|trung\s*vị|nhóm\s*chứa\s*mốt|mốt\s*của\s*mẫu|độ\s*lệch\s*chuẩn|\\bar\{?x\}?|m_e|m_o/i.test(joined)) {
+        return false;
+      }
+      return true;
+    })
+    .map((row) =>
+      row
+        .filter((_, cIdx) => !dropColIndices.has(cIdx))
+        .map((cell) =>
+          cell
+            .replace(/\(\s*(?:nhóm\s*(?:chứa\s*)?mốt|mốt)\s*\)/gi, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim()
+        )
+    )
+    .filter((row) => row.length > 0);
+}
+
+/**
+ * Renders an array environment (Bảng xét dấu / Bảng biến thiên / Bảng thống kê) as a crisp,
  * bordered Vietnamese High School (SGK GDPT 2018) table.
  */
 interface TableProps {
@@ -112,28 +629,24 @@ interface TableProps {
 }
 
 const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
-  // Parse rows and columns from \begin{array}{...} ... \end{array} or \begin{matrix} ... \end{matrix}
   const parsedTable = useMemo(() => {
     try {
       let code = arrayCode.trim();
-      // Remove outer dollars if any
       code = code.replace(/^\$\$|\$\$$/g, '').replace(/^\$|\$$/g, '').trim();
 
-      // Extract inner content from array/matrix environment
-      // Matches \begin{array}{...}, \\begin{array}{...}, \begin{matrix}, etc.
-      const envMatch = code.match(/\\*begin\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}\s*(?:\[[^\]]*\])?\s*(?:\{[^}]*\})?([\s\S]*?)\\*end\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}/i);
-      
+      const envMatch = code.match(
+        /\\*begin\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}\s*(?:\[[^\]]*\])?\s*(?:\{[^}]*\})?([\s\S]*?)\\*end\{(?:array|matrix|tabular|cases|pmatrix|vmatrix)\}/i
+      );
+
       let innerContent = envMatch ? envMatch[1] : code;
 
-      // Normalize row breaks: \cr, \newline, \\ \hline, \\
       innerContent = innerContent
         .replace(/\\cr\b/gi, '\\\\')
         .replace(/\\newline\b/gi, '\\\\')
         .replace(/\\hline/gi, '')
         .replace(/\\cline\{[^}]*\}/gi, '')
-        .replace(/\\\\\[[^\]]*\]/gi, '\\\\'); // Remove optional row heights like \\[5pt]
+        .replace(/\\\\\[[^\]]*\]/gi, '\\\\');
 
-      // Split into rows
       const rawRows = innerContent
         .split(/\\\\/)
         .map((r) => r.trim())
@@ -150,31 +663,27 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
       }
 
       if (rows.length < 1) return null;
-      return rows;
+      return filterStatisticsTableRows(rows);
     } catch (e) {
       console.warn('Could not parse LaTeX array to table:', e);
       return null;
     }
   }, [arrayCode]);
 
-  // If table structure successfully parsed
   if (parsedTable && parsedTable.length >= 1) {
-    const isSignTable = parsedTable.length === 2; // Bảng xét dấu: hàng x và hàng y' / f'(x)
-    const isVariationTable = parsedTable.length >= 3; // Bảng biến thiên: x, y', y
+    const isSignTable = parsedTable.length === 2;
+    const isVariationTable = parsedTable.length >= 3;
 
-    // Check if this is a variation table or sign table:
-    // If so, suppress rendering here because QuestionVisual renders the authoritative
-    // variation table below with directional arrows (per user request: "Bỏ bảng biến thiên ở trên")
     const firstCell = (parsedTable[0]?.[0] || '').replace(/[\$\\s]/g, '').toLowerCase();
     const secondCell = (parsedTable[1]?.[0] || '').replace(/[\$\\s]/g, '').toLowerCase();
-    const hasArrows = parsedTable.some(row =>
-      row.some(cell => /searrow|nearrow|downarrow|uparrow/i.test(cell))
+    const hasArrows = parsedTable.some((row) =>
+      row.some((cell) => /searrow|nearrow|downarrow|uparrow/i.test(cell))
     );
     const isMathTable =
       firstCell === 'x' ||
       firstCell === 't' ||
       firstCell === 'u' ||
-      secondCell.includes('\'') ||
+      secondCell.includes("'") ||
       secondCell.includes('f') ||
       secondCell.includes('y') ||
       hasArrows;
@@ -203,7 +712,6 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
                     const isFirstCol = cIdx === 0;
                     const cellClean = cell.replace(/\$/g, '').trim();
 
-                    // Check for arrows
                     const isDownArrow =
                       cell.includes('\\searrow') ||
                       cell.includes('searrow') ||
@@ -228,7 +736,7 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
                         key={cIdx}
                         className={`p-2.5 sm:p-3.5 ${
                           isFirstCol
-                            ? 'font-serif italic font-bold border-r-2 border-slate-700 bg-slate-100/90 text-slate-900 w-20 text-center min-w-[60px]'
+                            ? 'font-semibold border-r-2 border-slate-700 bg-slate-100/90 text-slate-900 min-w-[60px]'
                             : 'border-r border-slate-200 last:border-r-0 font-medium'
                         } ${isYRow ? 'py-4' : ''}`}
                       >
@@ -258,7 +766,7 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
                           <span className="font-bold text-slate-800 text-base">0</span>
                         ) : cellClean ? (
                           <span className={`inline-block font-medium ${isFirstRow || isFirstCol ? 'font-bold text-slate-900' : 'text-slate-800'}`}>
-                            <SafeInlineMath math={cellClean} />
+                            <MathRenderer content={cell} />
                           </span>
                         ) : (
                           <span>&nbsp;</span>
@@ -275,12 +783,10 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
     );
   }
 
-  // If it's a variation table that failed full parse, also suppress it so top table isn't shown
   if (/searrow|nearrow|downarrow|uparrow/i.test(arrayCode) || (/x/i.test(arrayCode) && /[yf]['(]/i.test(arrayCode))) {
     return null;
   }
 
-  // Fallback: render sanitized KaTeX BlockMath
   const formula = arrayCode
     .replace(/^\$\$|\$\$$/g, '')
     .replace(/^\$|\$$/g, '')
@@ -291,6 +797,62 @@ const LatexArrayTable: React.FC<TableProps> = ({ arrayCode }) => {
   return (
     <div className="my-3 text-center overflow-x-auto p-3 bg-slate-50/80 rounded-xl border border-slate-300">
       <SafeInlineMath math={formula} />
+    </div>
+  );
+};
+
+/**
+ * Renders Markdown pipe tables (`| ... |`) as crisp bordered tables,
+ * applying statistics table simplification when applicable.
+ */
+const MarkdownTable: React.FC<{ blockText: string }> = ({ blockText }) => {
+  const rows = useMemo(() => {
+    const lines = blockText
+      .trim()
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith('|') && l.endsWith('|'));
+
+    const parsed: string[][] = [];
+    for (const line of lines) {
+      if (/^\|[\s:-]+(?:\|[\s:-]+)*\|$/.test(line)) continue; // Skip separator row
+      const cells = line
+        .slice(1, -1)
+        .split('|')
+        .map((c) => c.trim());
+      if (cells.length > 0) parsed.push(cells);
+    }
+    return filterStatisticsTableRows(parsed);
+  }, [blockText]);
+
+  if (rows.length < 2) {
+    return <span className="whitespace-pre-line">{blockText}</span>;
+  }
+
+  return (
+    <div className="my-3 max-w-xl mx-auto overflow-x-auto rounded-xl border border-slate-300 bg-white shadow-2xs">
+      <table className="w-full text-center border-collapse text-xs sm:text-sm font-sans">
+        <thead className="bg-slate-100 font-bold text-slate-800 border-b border-slate-300">
+          <tr>
+            {rows[0].map((cell, idx) => (
+              <th key={idx} className="py-2 px-3 border-r border-slate-300 last:border-r-0">
+                <MathRenderer content={cell} className="text-xs sm:text-sm" />
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-200">
+          {rows.slice(1).map((row, rIdx) => (
+            <tr key={rIdx} className={rIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}>
+              {row.map((cell, cIdx) => (
+                <td key={cIdx} className="py-2 px-3 border-r border-slate-200 last:border-r-0 font-medium text-slate-800">
+                  <MathRenderer content={cell} className="text-xs sm:text-sm" />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 };
@@ -330,11 +892,13 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
 }) => {
   const processed = useMemo(() => preprocessText(content), [content]);
 
-  // Regex to split into:
+  // Split into:
   // 1. Block Math: `$$...$$`
   // 2. Inline Math: `$...$`
-  // 3. Raw environments without dollar signs: `\begin{array}...\end{array}`, `\begin{matrix}...\end{matrix}`, etc.
-  const tokenRegex = /(\$\$[\s\S]+?\$\$|\$[\s\S]+?\$|\\*begin\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}[\s\S]+?\\*end\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\})/gi;
+  // 3. Raw environments without dollar signs: `\begin{array}...\end{array}`, etc.
+  // 4. Markdown tables
+  const tokenRegex =
+    /(\$\$[\s\S]+?\$\$|\$[\s\S]+?\$|\\*begin\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}[\s\S]+?\\*end\{(?:array|matrix|tabular|pmatrix|vmatrix|cases|aligned)\}|(?:\|[^\n]+\|\s*\r?\n\s*\|[\s:-]+\|(?:\s*\r?\n\s*\|[^\n]+\|)*))/gi;
 
   const parts = processed.split(tokenRegex);
 
@@ -347,15 +911,20 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
       {parts.map((part, index) => {
         if (!part) return null;
 
+        // Markdown pipe table
+        if (/^\|[^\n]+\|\s*\r?\n\s*\|[\s:-]+\|/.test(part.trim())) {
+          return <MarkdownTable key={index} blockText={part} />;
+        }
+
         // Raw or wrapped \begin{array}...\end{array} or \begin{matrix}
-        if (/begin\{array\}/i.test(part) || (/begin\{matrix\}/i.test(part) && (part.includes('&') || part.includes('\\\\')))) {
+        if (/begin\{(?:array|tabular)\}/i.test(part) || (/begin\{matrix\}/i.test(part) && (part.includes('&') || part.includes('\\\\')))) {
           return <LatexArrayTable key={index} arrayCode={part} />;
         }
 
         // Block Math $$...$$
         if (part.startsWith('$$') && part.endsWith('$$') && part.length > 4) {
           const inner = part.slice(2, -2).trim();
-          if (/begin\{array\}/i.test(inner)) {
+          if (/begin\{(?:array|tabular)\}/i.test(inner)) {
             return <LatexArrayTable key={index} arrayCode={inner} />;
           }
           return (
@@ -368,11 +937,11 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
         // Inline Math $...$
         if (part.startsWith('$') && part.endsWith('$') && part.length > 2) {
           const inner = part.slice(1, -1).trim();
-          if (/begin\{array\}/i.test(inner)) {
+          if (/begin\{(?:array|tabular)\}/i.test(inner)) {
             return <LatexArrayTable key={index} arrayCode={inner} />;
           }
           return (
-            <span key={index} className="inline-block align-baseline mx-0.5 font-medium">
+            <span key={index} className="inline align-baseline mx-0.5 font-normal">
               <SafeInlineMath math={inner} />
             </span>
           );

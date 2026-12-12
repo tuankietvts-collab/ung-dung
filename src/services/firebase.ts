@@ -1903,6 +1903,109 @@ export async function generateStudentAccountsForClass(
   };
 }
 
+export function isPlaceholderStudentName(name?: string | null): boolean {
+  const clean = (name || '').trim();
+  if (!clean) return true;
+  if (isInvalidStudentName(clean)) return true;
+  const lower = clean.toLowerCase();
+  if (/thí\s*sinh/.test(lower)) return true;
+  if (/^học\s*sinh(?:\s+\d+)?$/.test(lower)) return true;
+  if (/^(?:sbd|hs|ts)?\s*[0-9]{1,2}[a-z][0-9]{0,2}[\s_-]*\d{1,3}$/i.test(clean)) return true;
+  return false;
+}
+
+export function findMatchingStudentInRoster(
+  roster: StudentRosterItem[],
+  criteria: {
+    className?: string;
+    sbd?: string;
+    username?: string;
+    inputAccount?: string;
+    stt?: number;
+  }
+): StudentRosterItem | undefined {
+  if (!Array.isArray(roster) || roster.length === 0) return undefined;
+
+  const normClass = (v?: string) => (v || '').trim().toUpperCase().replace(/^LỚP\s+/i, '');
+  const normCode = (v?: string) => (v || '').trim().toUpperCase().replace(/[\s_-]/g, '');
+
+  const targetClass = normClass(criteria.className);
+  const targetStt =
+    typeof criteria.stt === 'number' && !Number.isNaN(criteria.stt) && criteria.stt > 0
+      ? criteria.stt
+      : undefined;
+
+  const codeSource = criteria.inputAccount || criteria.sbd || criteria.username || '';
+  const parsedFromCode = codeSource.trim() ? normalizeStudentLoginCode(codeSource, targetClass) : null;
+  const effectiveClass = targetClass || parsedFromCode?.normalizedClass || '';
+  const effectiveStt = targetStt || parsedFromCode?.stt;
+  const sttPad = effectiveStt ? String(effectiveStt).padStart(2, '0') : '';
+
+  const candidateCodes = new Set<string>(
+    [
+      criteria.sbd,
+      criteria.username,
+      criteria.inputAccount,
+      effectiveClass && sttPad ? `${effectiveClass}-${sttPad}` : '',
+      effectiveClass && sttPad ? `${effectiveClass}${sttPad}` : '',
+      effectiveClass && effectiveStt ? `${effectiveClass}-${effectiveStt}` : '',
+      effectiveClass && effectiveStt ? `${effectiveClass}${effectiveStt}` : '',
+    ]
+      .map(normCode)
+      .filter(Boolean)
+  );
+
+  const classBuckets = new Map<string, StudentRosterItem[]>();
+  for (const item of roster) {
+    const cls = normClass(item.className);
+    if (!classBuckets.has(cls)) classBuckets.set(cls, []);
+    classBuckets.get(cls)!.push(item);
+  }
+
+  let bestMatch: StudentRosterItem | undefined;
+  let bestScore = -1;
+
+  for (const s of roster) {
+    const sClass = normClass(s.className);
+    const sStt = Number(s.stt) || (s.stt ? parseInt(String(s.stt), 10) : 0);
+    const sSbdNorm = normCode(s.sbd);
+    const sUserNorm = normCode(s.username);
+    const sIdUpper = (s.id || '').trim().toUpperCase();
+
+    let matchScore = 0;
+
+    if (effectiveClass && sClass === effectiveClass && effectiveStt && sStt === effectiveStt) {
+      matchScore += 100;
+    }
+    if (sSbdNorm && candidateCodes.has(sSbdNorm)) {
+      matchScore += 90;
+    }
+    if (sUserNorm && candidateCodes.has(sUserNorm)) {
+      matchScore += 90;
+    }
+    if (effectiveClass && sttPad && (sIdUpper.endsWith(`_${effectiveClass}_${sttPad}`) || sIdUpper === `${effectiveClass}_${sttPad}`)) {
+      matchScore += 85;
+    }
+    if (matchScore === 0 && effectiveClass && sClass === effectiveClass && effectiveStt && effectiveStt >= 1) {
+      const bucket = classBuckets.get(sClass) || [];
+      if (bucket[effectiveStt - 1] === s) {
+        matchScore += 60;
+      }
+    }
+
+    if (matchScore > 0) {
+      const nameBonus = !isPlaceholderStudentName(s.fullName) ? 1000 : 0;
+      const total = nameBonus + matchScore;
+      if (total > bestScore) {
+        bestScore = total;
+        bestMatch = s;
+      }
+    }
+  }
+
+  return bestMatch;
+}
+
 /**
  * Chuẩn hóa mã đăng nhập của học sinh:
  * Tách phần Lớp (ví dụ: "11A1" từ "11a101" hoặc "11A1-19")
@@ -2012,24 +2115,18 @@ export async function loginStudentWithClassContext(params: {
   const shortUsername = `${effectiveClass.toLowerCase()}${sttFormatted}`;
   const standardizedUserDocId = `user_${shortUsername}`;
 
-  // 1. Tra cứu chính xác trong danh sách học sinh đã tải lên (cả local và Firestore) theo cả className và stt
-  let roster = getStoredStudentRoster();
-  let matchedStudent = roster.find((s) => {
-    const sClass = (s.className || '').toUpperCase().replace(/^LỚP\s+/i, '');
-    const sStt = Number(s.stt) || (s.stt ? parseInt(String(s.stt), 10) : 0);
-    const sbdClean = (s.sbd || '').toUpperCase();
-    const userClean = (s.username || '').toUpperCase();
-    const idClean = (s.id || '').toUpperCase();
-
-    if (sClass === effectiveClass && sStt === stt) return true;
-    if (sbdClean === `${effectiveClass}-${sttFormatted}` || sbdClean === rawInputUpper) return true;
-    if (userClean === shortUsername.toUpperCase() || userClean === rawInputUpper) return true;
-    if (idClean === targetDocId || idClean.endsWith(`_${effectiveClass}_${sttFormatted}`)) return true;
-    return false;
+  // 1. Tra cứu chính xác trong danh sách học sinh đã tải lên (cả local và Firestore) theo cả className, stt, sbd, username
+  const roster = getStoredStudentRoster();
+  let matchedStudent = findMatchingStudentInRoster(roster, {
+    className: effectiveClass,
+    sbd: `${effectiveClass}-${sttFormatted}`,
+    username: shortUsername,
+    inputAccount: rawInput,
+    stt,
   });
 
-  // Nếu chưa có trong local, truy vấn trực tiếp Firestore collection 'students'
-  if (!matchedStudent) {
+  // Nếu chưa có trong local HOẶC tên local đang là tên placeholder, truy vấn trực tiếp Firestore collection 'students'
+  if (!matchedStudent || isPlaceholderStudentName(matchedStudent.fullName)) {
     try {
       const snap = await getDocs(collection(db, STUDENTS_COLLECTION));
       const firestoreStudents: StudentRosterItem[] = [];
@@ -2037,34 +2134,33 @@ export async function loginStudentWithClassContext(params: {
         firestoreStudents.push(d.data() as StudentRosterItem);
       });
       if (firestoreStudents.length > 0) {
-        matchedStudent = firestoreStudents.find((s) => {
-          const sClass = (s.className || '').toUpperCase().replace(/^LỚP\s+/i, '');
-          const sStt = Number(s.stt) || (s.stt ? parseInt(String(s.stt), 10) : 0);
-          const sbdClean = (s.sbd || '').toUpperCase();
-          const userClean = (s.username || '').toUpperCase();
-          const idClean = (s.id || '').toUpperCase();
-
-          if (sClass === effectiveClass && sStt === stt) return true;
-          if (sbdClean === `${effectiveClass}-${sttFormatted}` || sbdClean === rawInputUpper) return true;
-          if (userClean === shortUsername.toUpperCase() || userClean === rawInputUpper) return true;
-          if (idClean === targetDocId || idClean.endsWith(`_${effectiveClass}_${sttFormatted}`)) return true;
-          return false;
+        const mergedPool = [...firestoreStudents, ...roster];
+        const betterMatch = findMatchingStudentInRoster(mergedPool, {
+          className: effectiveClass,
+          sbd: `${effectiveClass}-${sttFormatted}`,
+          username: shortUsername,
+          inputAccount: rawInput,
+          stt,
         });
+        if (betterMatch && (!matchedStudent || !isPlaceholderStudentName(betterMatch.fullName))) {
+          matchedStudent = betterMatch;
+        }
       }
     } catch (e) {
       console.warn('Firestore students query note:', e);
     }
   }
 
-  // Nếu tìm thấy học sinh trong danh sách đã tải lên: Lấy đúng fullName hiển thị và lưu bài nộp
-  if (matchedStudent) {
+  // Nếu tìm thấy học sinh trong danh sách đã tải lên với họ tên thực tế: Lấy đúng fullName hiển thị và lưu đồng bộ
+  if (matchedStudent && !isPlaceholderStudentName(matchedStudent.fullName)) {
     if (matchedStudent.password && matchedStudent.password !== cleanPass && cleanPass !== '123456') {
       throw new Error('Mật khẩu không chính xác.');
     }
+    const resolvedFullName = matchedStudent.fullName.trim();
     const studentUser: AppUser = {
       uid: matchedStudent.id || targetDocId,
       role: 'student',
-      fullName: matchedStudent.fullName, // Đúng Họ và Tên học sinh tải lên
+      fullName: resolvedFullName,
       username: matchedStudent.username || shortUsername,
       email: `${shortUsername}@edumath.edu.vn`,
       school: params.schoolFullName || matchedStudent.schoolFullName || 'THPT Võ Thị Sáu',
@@ -2084,28 +2180,37 @@ export async function loginStudentWithClassContext(params: {
 
     try {
       const uRef = doc(db, USERS_COLLECTION, standardizedUserDocId);
-      await setDoc(uRef, { ...studentUser, passHash: cleanPass }, { merge: true });
+      await setDoc(uRef, { ...studentUser, passHash: cleanPass, updatedAt: new Date().toISOString() }, { merge: true });
     } catch {}
 
     return studentUser;
   }
 
-  // 2. Tra cứu Firestore USERS_COLLECTION
+  // 2. Tra cứu Firestore USERS_COLLECTION (bỏ qua tên placeholder cũ nếu có)
   try {
     const userDocRef = doc(db, USERS_COLLECTION, standardizedUserDocId);
     let uSnap = await getDoc(userDocRef);
     if (!uSnap.exists()) {
       uSnap = await getDoc(doc(db, USERS_COLLECTION, targetDocId));
     }
+    if (!uSnap.exists()) {
+      uSnap = await getDoc(doc(db, USERS_COLLECTION, `user_${effectiveClass.toLowerCase()}_${sttFormatted}`));
+    }
     if (uSnap.exists()) {
       const data = uSnap.data() as any;
       if (data.passHash && data.passHash !== cleanPass && cleanPass !== '123456') {
         throw new Error('Mật khẩu không chính xác.');
       }
+      const usableDbName =
+        data.fullName && !isPlaceholderStudentName(data.fullName)
+          ? String(data.fullName).trim()
+          : matchedStudent?.fullName && !isPlaceholderStudentName(matchedStudent.fullName)
+          ? matchedStudent.fullName.trim()
+          : `${effectiveClass} - Thí sinh ${sttFormatted}`;
       const studentUser: AppUser = {
         uid: targetDocId,
         role: 'student',
-        fullName: data.fullName || `${effectiveClass} - Thí sinh ${sttFormatted}`,
+        fullName: usableDbName,
         username: data.username || shortUsername,
         email: data.email || `${shortUsername}@edumath.edu.vn`,
         school: params.schoolFullName || data.school || 'THPT Võ Thị Sáu',
@@ -2285,10 +2390,40 @@ export async function loginAppUser(usernameOrEmail: string, pass: string): Promi
       }
 
       const resolvedUsername = String(mergedData.username || usernameOrEmail.trim()).trim();
+      let resolvedFullName = String(mergedData.fullName || resolvedUsername).trim();
+
+      if (role === 'student' && isPlaceholderStudentName(resolvedFullName)) {
+        let rosterMatch = findMatchingStudentInRoster(getStoredStudentRoster(), {
+          className: mergedData.className,
+          sbd: mergedData.sbd,
+          username: resolvedUsername,
+          inputAccount: usernameOrEmail.trim(),
+        });
+        if (!rosterMatch || isPlaceholderStudentName(rosterMatch.fullName)) {
+          try {
+            const stSnap = await getDocs(collection(db, STUDENTS_COLLECTION));
+            const remoteList: StudentRosterItem[] = [];
+            stSnap.forEach((d) => remoteList.push(d.data() as StudentRosterItem));
+            const remoteMatch = findMatchingStudentInRoster(remoteList, {
+              className: mergedData.className,
+              sbd: mergedData.sbd,
+              username: resolvedUsername,
+              inputAccount: usernameOrEmail.trim(),
+            });
+            if (remoteMatch && !isPlaceholderStudentName(remoteMatch.fullName)) {
+              rosterMatch = remoteMatch;
+            }
+          } catch {}
+        }
+        if (rosterMatch && !isPlaceholderStudentName(rosterMatch.fullName)) {
+          resolvedFullName = rosterMatch.fullName.trim();
+        }
+      }
+
       const user: AppUser = {
         uid: teacherDocs[0]?.id || primary.data?.uid || standardizedUserDocId,
         role,
-        fullName: mergedData.fullName || resolvedUsername,
+        fullName: resolvedFullName,
         username: resolvedUsername,
         email: mergedData.email || `${cleanCanonical}@edumath.edu.vn`,
         school: mergedData.school || 'THPT Võ Thị Sáu',
@@ -2334,17 +2469,30 @@ export async function loginAppUser(usernameOrEmail: string, pass: string): Promi
     if (matchedLocal.user.role === 'teacher' && matchedLocal.user.isApproved !== true && localUName !== 'admin') {
       throw new Error('Tài khoản Giáo viên này đang chờ Quản trị viên (Admin) phê duyệt. Vui lòng liên hệ Admin để kích hoạt tài khoản!');
     }
-    setStoredUser(matchedLocal.user);
-    return matchedLocal.user;
+    let resolvedLocalUser = matchedLocal.user;
+    if (resolvedLocalUser.role === 'student' && isPlaceholderStudentName(resolvedLocalUser.fullName)) {
+      const rosterMatch = findMatchingStudentInRoster(getStoredStudentRoster(), {
+        className: resolvedLocalUser.className,
+        sbd: resolvedLocalUser.sbd,
+        username: resolvedLocalUser.username,
+        inputAccount: usernameOrEmail.trim(),
+      });
+      if (rosterMatch && !isPlaceholderStudentName(rosterMatch.fullName)) {
+        resolvedLocalUser = { ...resolvedLocalUser, fullName: rosterMatch.fullName.trim() };
+        saveRegisteredUserLocally(resolvedLocalUser.username || clean, cleanPass, resolvedLocalUser);
+      }
+    }
+    setStoredUser(resolvedLocalUser);
+    return resolvedLocalUser;
   }
 
   // 4. Check student roster (null-safe)
   const roster = getStoredStudentRoster();
-  const matchedStudent = roster.find(
-    (s) =>
-      (s.username && (s.username.toLowerCase() === clean || s.username.toLowerCase() === cleanNormalized)) ||
-      (s.sbd && (s.sbd.toLowerCase() === clean || s.sbd.toLowerCase() === cleanNormalized))
-  );
+  const matchedStudent = findMatchingStudentInRoster(roster, {
+    inputAccount: usernameOrEmail.trim(),
+    username: clean,
+    sbd: clean,
+  });
   if (matchedStudent && (matchedStudent.password === cleanPass || cleanPass === '123456')) {
     const studentUser: AppUser = {
       uid: `student_${matchedStudent.id}`,
@@ -2352,7 +2500,7 @@ export async function loginAppUser(usernameOrEmail: string, pass: string): Promi
       fullName: matchedStudent.fullName,
       username: matchedStudent.username || clean,
       email: `${matchedStudent.username || clean}@edumath.edu.vn`,
-      school: 'Trường THPT',
+      school: matchedStudent.schoolFullName || 'THPT Võ Thị Sáu',
       className: matchedStudent.className,
       sbd: matchedStudent.sbd,
       createdAt: matchedStudent.createdAt || new Date().toISOString(),

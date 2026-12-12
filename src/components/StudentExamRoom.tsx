@@ -58,7 +58,7 @@ import { MathFormulaEditor } from './MathFormulaEditor';
 import { MathLiveField } from './MathLiveField';
 import { isInvalidStudentName } from '../services/studentRosterParser';
 import { sanitizeExamQuestions } from '../services/examPermuter';
-import { submitStudentAppeal } from '../services/firebase';
+import { submitStudentAppeal, findMatchingStudentInRoster, isPlaceholderStudentName } from '../services/firebase';
 
 // Helper for mathematical answer comparison (supports LaTeX \frac, decimals, intervals, expressions)
 const isMathShortAnswerCorrect = (studentAns: string, key: string): boolean => {
@@ -200,17 +200,44 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
     return defaultRoomView === 'exam' ? 'exam' : 'practice_hub';
   });
 
-  // Sync if currentUser changes
+  const resolvedStudentFromRoster = React.useMemo(() => {
+    if (!roster || roster.length === 0) return undefined;
+    return findMatchingStudentInRoster(roster, {
+      className: studentClass || currentUser?.className,
+      sbd: studentId || currentUser?.sbd,
+      username: currentUser?.username,
+      inputAccount: studentId || currentUser?.sbd || currentUser?.username,
+    });
+  }, [roster, studentClass, studentId, currentUser]);
+
+  const resolvedFullName = React.useMemo(() => {
+    if (resolvedStudentFromRoster && !isPlaceholderStudentName(resolvedStudentFromRoster.fullName)) {
+      return resolvedStudentFromRoster.fullName.trim();
+    }
+    if (currentUser?.fullName && !isPlaceholderStudentName(currentUser.fullName)) {
+      return currentUser.fullName.trim();
+    }
+    if (studentName && !isPlaceholderStudentName(studentName)) {
+      return studentName.trim();
+    }
+    return (currentUser?.fullName || studentName || 'Học sinh').trim();
+  }, [resolvedStudentFromRoster, currentUser?.fullName, studentName]);
+
+  // Sync if currentUser or roster changes
   useEffect(() => {
     if (currentUser && currentUser.role === 'student') {
-      if (currentUser.fullName) setStudentName(currentUser.fullName);
-      if (currentUser.className) setStudentClass(currentUser.className);
-      if (currentUser.sbd || currentUser.username) setStudentId(currentUser.sbd || currentUser.username);
+      if (resolvedFullName && (!studentName || isPlaceholderStudentName(studentName) || studentName !== resolvedFullName)) {
+        setStudentName(resolvedFullName);
+      }
+      const nextClass = currentUser.className || resolvedStudentFromRoster?.className;
+      if (nextClass && !studentClass) setStudentClass(nextClass);
+      const nextSbd = currentUser.sbd || resolvedStudentFromRoster?.sbd || currentUser.username;
+      if (nextSbd && !studentId) setStudentId(nextSbd);
     }
     if (currentUser && (currentUser.role === 'teacher' || currentUser.role === 'admin')) {
       setIsExamStarted(true);
     }
-  }, [currentUser]);
+  }, [currentUser, resolvedFullName, resolvedStudentFromRoster]);
 
   // React to explicit navigation clicks from App (hub vs Làm thử exam)
   useEffect(() => {
@@ -574,9 +601,11 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
     if (isSubmitted || !exam) return;
     setShowConfirmSubmitModal(false);
 
-    const finalStudentName = studentName.trim() || (isAutoOnTimeout ? 'Thí sinh (Tự động nộp khi hết giờ)' : 'Thí sinh');
-    const finalStudentClass = studentClass.trim() || exam?.className || 'Toán 12';
-    const finalStudentId = studentId.trim() || `SBD-${Date.now().toString().slice(-4)}`;
+    const finalStudentName =
+      (resolvedFullName && !isPlaceholderStudentName(resolvedFullName) ? resolvedFullName : studentName.trim()) ||
+      (isAutoOnTimeout ? 'Thí sinh (Tự động nộp khi hết giờ)' : 'Thí sinh');
+    const finalStudentClass = studentClass.trim() || resolvedStudentFromRoster?.className || exam?.className || 'Toán 12';
+    const finalStudentId = studentId.trim() || resolvedStudentFromRoster?.sbd || `SBD-${Date.now().toString().slice(-4)}`;
 
     // 1. Programmatic multiple choice grading
     let mcScore = 0;
@@ -845,7 +874,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
     const mySubmissions = submissions.filter((s) => {
       const sName = (s.studentName || '').trim().toLowerCase();
       const sId = (s.studentId || '').trim().toLowerCase();
-      const myName = (studentName || currentUser?.fullName || '').trim().toLowerCase();
+      const myName = (resolvedFullName || studentName || currentUser?.fullName || '').trim().toLowerCase();
       const myId = (studentId || currentUser?.sbd || currentUser?.username || '').trim().toLowerCase();
       return (myName && sName === myName) || (myId && sId === myId);
     });
@@ -879,7 +908,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
             <div className="flex items-center gap-4">
               <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-500 to-sky-400 text-white flex items-center justify-center font-black text-2xl shadow-lg shadow-indigo-500/30 shrink-0">
-                {(currentUser?.fullName || studentName || 'H').substring(0, 1).toUpperCase()}
+                {(resolvedFullName || 'H').substring(0, 1).toUpperCase()}
               </div>
               <div className="space-y-1">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -891,14 +920,14 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
                   </span>
                 </div>
                 <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                  {currentUser?.fullName || studentName || 'Học sinh'}
+                  {resolvedFullName || 'Học sinh'}
                 </h1>
                 <div className="text-xs text-indigo-200/90 font-medium flex items-center gap-3 flex-wrap">
-                  <span>Lớp: <b className="text-white font-bold">{studentClass || currentUser?.className || '12'}</b></span>
+                  <span>Lớp: <b className="text-white font-bold">{studentClass || currentUser?.className || resolvedStudentFromRoster?.className || '12'}</b></span>
                   <span>•</span>
-                  <span>SBD: <b className="text-amber-300 font-mono font-bold">{studentId || currentUser?.sbd || currentUser?.username || 'Chưa cấp'}</b></span>
+                  <span>SBD: <b className="text-amber-300 font-mono font-bold">{studentId || currentUser?.sbd || resolvedStudentFromRoster?.sbd || currentUser?.username || 'Chưa cấp'}</b></span>
                   <span>•</span>
-                  <span>Trường: <b className="text-white font-bold">{currentUser?.school || 'THPT Võ Thị Sáu'}</b></span>
+                  <span>Trường: <b className="text-white font-bold">{currentUser?.school || resolvedStudentFromRoster?.schoolFullName || 'THPT Võ Thị Sáu'}</b></span>
                 </div>
               </div>
             </div>
@@ -1746,7 +1775,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
                   )}
                 </span>
                 <h3 className="text-xl font-bold">
-                  Thí sinh: {studentName} - Lớp {studentClass} (SBD: {studentId})
+                  Thí sinh: {resolvedFullName} - Lớp {studentClass} (SBD: {studentId})
                 </h3>
                 {submissionTime && (
                   <p className="text-[11px] text-white/80 mt-0.5">
@@ -3010,7 +3039,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
             <div className="space-y-1">
               <h3 className="text-xl font-black text-slate-900">Xác Nhận Nộp Bài Thi?</h3>
               <p className="text-xs text-slate-500">
-                Thí sinh: <b className="text-slate-800">{studentName}</b> - Lớp <b className="text-slate-800">{studentClass}</b> (SBD: {studentId})
+                Thí sinh: <b className="text-slate-800">{resolvedFullName}</b> - Lớp <b className="text-slate-800">{studentClass}</b> (SBD: {studentId})
               </p>
             </div>
 

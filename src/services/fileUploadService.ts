@@ -74,7 +74,19 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
     normalized.includes('toa do trong khong gian') ||
     normalized.includes('mặt cầu') ||
     normalized.includes('mat cau') ||
-    normalized.includes('tích có hướng')
+    normalized.includes('tích có hướng') ||
+    normalized.includes('ứng dụng đạo hàm') ||
+    normalized.includes('ung dung dao ham') ||
+    normalized.includes('khảo sát hàm số') ||
+    normalized.includes('khao sat ham so') ||
+    normalized.includes('tính đơn điệu') ||
+    normalized.includes('tinh don dieu') ||
+    normalized.includes('tiệm cận') ||
+    normalized.includes('tiem can') ||
+    normalized.includes('cực trị') ||
+    normalized.includes('cuc tri') ||
+    normalized.includes('bảng biến thiên') ||
+    normalized.includes('bang bien thien')
   ) {
     return '12';
   }
@@ -92,11 +104,22 @@ export function detectGradeFromFileName(fileName: string = '', textContent: stri
 
   if (
     normalized.includes('hàm số bậc hai') ||
+    normalized.includes('ham so bac hai') ||
     normalized.includes('tam thức bậc hai') ||
     normalized.includes('vectơ') ||
     normalized.includes('vector')
   ) {
     return '10';
+  }
+
+  if (
+    (normalized.includes('hàm số') || normalized.includes('ham so')) &&
+    !normalized.includes('bậc hai') &&
+    !normalized.includes('bac hai') &&
+    !normalized.includes('lượng giác') &&
+    !normalized.includes('luong giac')
+  ) {
+    return '12';
   }
 
   if (cleanName.includes('12')) return '12';
@@ -120,8 +143,8 @@ export function getDefaultTopicForGrade(grade: '10' | '11' | '12'): string {
 
 /**
  * Smart topic detector from filename + document/outline content.
- * Ensures single-topic outlines (e.g. "Đề cương Hình học Oxyz") are NOT overwritten
- * with unrelated general default topics like "Khảo sát hàm số & Tích phân".
+ * Ensures single-topic outlines (e.g. "Đề cương Hàm số", "Đề cương Hình học Oxyz") are NOT overwritten
+ * with unrelated general default topics.
  */
 export function detectTopicFromContent(
   fileName: string = '',
@@ -136,18 +159,41 @@ export function detectTopicFromContent(
       combined.includes('tọa độ trong không gian') ||
       combined.includes('toa do trong khong gian') ||
       combined.includes('tọa độ không gian') ||
+      combined.includes('toa do khong gian') ||
       combined.includes('hình học không gian oxyz') ||
       combined.includes('hinh hoc oxyz') ||
       combined.includes('mặt cầu') ||
+      combined.includes('mat cau') ||
       combined.includes('tích có hướng') ||
       (combined.includes('mặt phẳng') && combined.includes('vectơ pháp tuyến'));
 
     const hasCalculus =
       combined.includes('khảo sát hàm số') ||
       combined.includes('khao sat ham so') ||
+      combined.includes('ứng dụng đạo hàm') ||
+      combined.includes('ung dung dao ham') ||
       combined.includes('cực trị') ||
+      combined.includes('cuc tri') ||
+      combined.includes('cực đại') ||
+      combined.includes('cực tiểu') ||
       combined.includes('tiệm cận') ||
-      combined.includes('tính đơn điệu');
+      combined.includes('tiem can') ||
+      combined.includes('tính đơn điệu') ||
+      combined.includes('tinh don dieu') ||
+      combined.includes('đồng biến') ||
+      combined.includes('dong bien') ||
+      combined.includes('nghịch biến') ||
+      combined.includes('nghich bien') ||
+      combined.includes('bảng biến thiên') ||
+      combined.includes('bang bien thien') ||
+      combined.includes('đồ thị hàm số') ||
+      combined.includes('do thi ham so') ||
+      combined.includes('gtln') ||
+      combined.includes('gtnn') ||
+      combined.includes('giá trị lớn nhất') ||
+      combined.includes('giá trị nhỏ nhất') ||
+      combined.includes('hàm số') ||
+      combined.includes('ham so');
 
     const hasIntegral =
       combined.includes('nguyên hàm') ||
@@ -156,15 +202,17 @@ export function detectTopicFromContent(
       combined.includes('tich phan');
 
     const hasProbStat =
-      combined.includes('xác suất có điều kiện') ||
+      combined.includes('xác suất') ||
+      combined.includes('xac suat') ||
       combined.includes('bayes') ||
-      combined.includes('mẫu số liệu ghép nhóm');
+      combined.includes('mẫu số liệu') ||
+      combined.includes('thống kê');
 
     const matched: string[] = [];
-    if (hasCalculus) matched.push('Khảo Sát Hàm Số & Đạo Hàm');
+    if (hasCalculus) matched.push('Khảo Sát Hàm Số & Ứng Dụng Đạo Hàm');
     if (hasIntegral) matched.push('Nguyên Hàm & Tích Phân');
     if (hasOxyz) matched.push('Hình Học Không Gian Oxyz');
-    if (hasProbStat) matched.push('Xác Suất Có Điều Kiện & Thống Kê');
+    if (hasProbStat) matched.push('Xác Suất & Thống Kê');
 
     if (matched.length > 0) {
       return matched.join(', ');
@@ -183,6 +231,9 @@ export function detectTopicFromContent(
     if (combined.includes('mũ') || combined.includes('logarit')) {
       matched.push('Hàm Số Mũ & Logarit');
     }
+    if (combined.includes('xác suất') || combined.includes('thống kê') || combined.includes('mẫu số liệu')) {
+      matched.push('Thống Kê & Xác Suất');
+    }
     if (combined.includes('song song') || combined.includes('vuông góc') || combined.includes('hình chóp') || combined.includes('lăng trụ') || combined.includes('hình học')) {
       matched.push('Hình Học Không Gian');
     }
@@ -193,7 +244,7 @@ export function detectTopicFromContent(
     const matched: string[] = [];
     if (combined.includes('mệnh đề') || combined.includes('tập hợp')) matched.push('Mệnh Đề & Tập Hợp');
     if (combined.includes('bất phương trình') || combined.includes('tam thức')) matched.push('Bất Phương Trình & Tam Thức Bậc Hai');
-    if (combined.includes('hàm số bậc hai') || combined.includes('parabol')) matched.push('Hàm Số Bậc Hai');
+    if (combined.includes('hàm số bậc hai') || combined.includes('parabol') || combined.includes('hàm số')) matched.push('Hàm Số Bậc Hai');
     if (combined.includes('vectơ') || combined.includes('oxy') || combined.includes('tọa độ')) matched.push('Vectơ & Phương Pháp Tọa Độ Oxy');
     if (combined.includes('xác suất') || combined.includes('tổ hợp')) matched.push('Đại Số Tổ Hợp & Xác Suất');
     if (matched.length > 0) {

@@ -1,4 +1,5 @@
 import { Exam, MultipleChoiceQuestion, TrueFalseQuestion, EssayQuestion, ExamMatrixData } from '../types/exam';
+import { analyzeTopicScope, MathModuleKey, TopicScopeAnalysis } from './topicScope';
 
 export interface StandardExamBuildOptions {
   grade: '10' | '11' | '12' | string;
@@ -14,48 +15,50 @@ export interface StandardExamBuildOptions {
 }
 
 function isOxyzFocusedContext(options: StandardExamBuildOptions): boolean {
-  const combined = [
-    options.topic || '',
-    options.promptCustom || '',
-    options.matrixFileName || '',
-    options.extractedText || '',
-    options.matrix?.topic || '',
-    options.matrix?.detailedTopics || '',
-    options.matrix?.rawMatrixText || '',
-  ]
-    .join(' ')
-    .toLowerCase();
+  const scope = analyzeTopicScope({
+    grade: String(options.grade || '12'),
+    topic: options.topic,
+    promptCustom: options.promptCustom,
+    fileName: options.matrixFileName,
+    extractedText: options.extractedText,
+    detailedTopics: options.matrix?.detailedTopics,
+    rawMatrixText: options.matrix?.rawMatrixText,
+  });
+  return scope.allowedModules.length === 1 && scope.allowedModules[0] === 'geometry_oxyz';
+}
 
-  const mentionsOxyz =
-    combined.includes('oxyz') ||
-    combined.includes('tọa độ trong không gian') ||
-    combined.includes('toa do trong khong gian') ||
-    combined.includes('tọa độ không gian') ||
-    combined.includes('hình học oxyz') ||
-    combined.includes('hinh hoc oxyz');
+function serializeQuestionForScope(q: any): string {
+  if (!q) return '';
+  if (typeof q.prompt === 'string') {
+    const itemsText = Array.isArray(q.items) ? q.items.map((it: any) => it.statement || '').join(' ') : '';
+    return `${q.prompt} ${itemsText} ${q.explanation || ''}`;
+  }
+  const optsText = Array.isArray(q.options) ? q.options.join(' ') : '';
+  return `${q.question || ''} ${optsText} ${q.explanation || ''}`;
+}
 
-  if (!mentionsOxyz) return false;
-
-  const mentionsOtherChapters =
-    combined.includes('khảo sát hàm số') ||
-    combined.includes('khao sat ham so') ||
-    combined.includes('nguyên hàm') ||
-    combined.includes('nguyen ham') ||
-    combined.includes('tích phân') ||
-    combined.includes('tich phan') ||
-    combined.includes('xác suất có điều kiện');
-
-  return !mentionsOtherChapters;
+function isModuleFocused(scope: TopicScopeAnalysis, target: MathModuleKey): boolean {
+  return scope.allowedModules.length === 1 && scope.allowedModules[0] === target;
 }
 
 /**
  * Builds a 100% compliant GDPT 2018 Vietnamese High School Math Exam (Toán 10, 11, 12).
  * Formatted flexibly according to 1, 2, 3, or 4 parts as requested by teacher or matrix.
- * Respects single-topic outlines (such as Hình học Oxyz).
+ * Respects single-topic outlines strictly (e.g. Hàm số only, Oxyz only, Nguyên hàm/Tích phân only).
  */
 export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
+  const scope = analyzeTopicScope({
+    grade: String(options.grade || '12'),
+    topic: options.topic || options.matrix?.topic,
+    promptCustom: options.promptCustom,
+    fileName: options.matrixFileName,
+    extractedText: options.extractedText,
+    detailedTopics: options.matrix?.detailedTopics,
+    rawMatrixText: options.matrix?.rawMatrixText,
+  });
+
   const isOxyz = isOxyzFocusedContext(options);
-  const gradeStr = String(options.grade || (isOxyz ? '12' : '11')).trim();
+  const gradeStr = String(options.grade || (isOxyz || scope.allowedModules.includes('functions') ? '12' : '11')).trim();
   const effectiveGrade: '10' | '11' | '12' =
     isOxyz && gradeStr !== '10' && gradeStr !== '11'
       ? '12'
@@ -73,7 +76,7 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
   const isMidterm2 = /gk2|giua\s*ky\s*2/i.test(fileName);
 
   const randomSuffix = Math.floor(100 + Math.random() * 900);
-  const userTopic = options.topic || '';
+  const userTopic = options.topic || (scope.isSingleOrRestrictedScope ? scope.allowedTopicLabel : '');
 
   const effectiveSubject = (options.subject || 'Toán học').trim() || 'Toán học';
   const isMathSubject = /^to[aá]n(\s*h[oọ]c)?$/i.test(effectiveSubject);
@@ -87,7 +90,7 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
       userTopic
     );
     return {
-      ...applyPartsStructure(nonMathBase, partsStructure, options.matrix, part3Type),
+      ...applyPartsStructure(nonMathBase, partsStructure, options.matrix, part3Type, scope),
       subject: effectiveSubject,
     };
   }
@@ -97,13 +100,31 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
     baseExam = buildGrade11Exam(isMidterm1, isFinal1, isMidterm2, part3Type, textbook, randomSuffix, fileName, userTopic);
   } else if (effectiveGrade === '10') {
     baseExam = buildGrade10Exam(part3Type, textbook, randomSuffix, fileName, userTopic);
-  } else if (isOxyz) {
+  } else if (isModuleFocused(scope, 'functions')) {
+    baseExam = buildGrade12FunctionsExam(part3Type, textbook, randomSuffix, fileName, userTopic);
+  } else if (isModuleFocused(scope, 'geometry_oxyz') || isOxyz) {
     baseExam = buildGrade12OxyzExam(part3Type, textbook, randomSuffix, fileName, userTopic);
+  } else if (isModuleFocused(scope, 'integrals')) {
+    baseExam = buildGrade12IntegralsExam(part3Type, textbook, randomSuffix, fileName, userTopic);
+  } else if (isModuleFocused(scope, 'probability_stats')) {
+    baseExam = buildGrade12ProbabilityExam(part3Type, textbook, randomSuffix, fileName, userTopic);
+  } else if (scope.isSingleOrRestrictedScope && scope.allowedModules.length > 0) {
+    baseExam = buildGrade12MultiModuleExam(scope.allowedModules, part3Type, textbook, randomSuffix, fileName, userTopic);
   } else {
     baseExam = buildGrade12Exam(part3Type, textbook, randomSuffix, fileName, userTopic);
   }
 
-  const built = applyPartsStructure(baseExam, partsStructure, options.matrix, part3Type);
+  // Filter any leftover off-topic items for Grade 10/11 restricted topics
+  if ((effectiveGrade === '10' || effectiveGrade === '11') && scope.isSingleOrRestrictedScope) {
+    const filteredMc = (baseExam.multipleChoice || []).filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+    const filteredTf = (baseExam.trueFalseQuestions || []).filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+    const filteredEs = (baseExam.essays || []).filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+    if (filteredMc.length > 0) baseExam.multipleChoice = filteredMc;
+    if (filteredTf.length > 0) baseExam.trueFalseQuestions = filteredTf;
+    if (filteredEs.length > 0) baseExam.essays = filteredEs;
+  }
+
+  const built = applyPartsStructure(baseExam, partsStructure, options.matrix, part3Type, scope);
   return {
     ...built,
     subject: 'Toán học',
@@ -1332,6 +1353,1023 @@ function buildGrade12OxyzExam(
   };
 }
 
+function buildGrade12FunctionsExam(
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  fileName: string,
+  topic: string = ''
+): Exam {
+  const examCode = `HAMSO12-${suffix}`;
+  const cleanTopic = topic && !topic.includes('Tích phân') && !topic.includes('Oxyz') ? topic : 'Khảo Sát Hàm Số & Ứng Dụng Đạo Hàm';
+  const examTitle = fileName
+    ? `ĐỀ KIỂM TRA CHUYÊN ĐỀ HÀM SỐ LỚP 12 - (${cleanTopic.toUpperCase()})`
+    : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${cleanTopic.toUpperCase()}`;
+
+  const multipleChoice: MultipleChoiceQuestion[] = [
+    {
+      id: 'mc_1',
+      question: 'Cho hàm số $y = f(x)$ có đạo hàm $f\'(x) = x(x - 1)(x + 2)^2$. Số điểm cực trị của hàm số là:',
+      options: ['A. $2$', 'B. $3$', 'C. $1$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Đạo hàm $f\'(x)$ đổi dấu khi qua hai nghiệm bội lẻ $x = 0$ và $x = 1$. Nghiệm $x = -2$ là nghiệm bội chẵn nên không phải điểm cực trị.',
+    },
+    {
+      id: 'mc_2',
+      question: 'Đường tiệm cận đứng của đồ thị hàm số $y = \\dfrac{2x - 3}{x + 1}$ là đường thẳng:',
+      options: ['A. $x = -1$', 'B. $y = 2$', 'C. $x = 1$', 'D. $y = -3$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Vì $\\lim_{x \\to -1^+} y = -\\infty$ và $\\lim_{x \\to -1^-} y = +\\infty$ nên đường tiệm cận đứng là $x = -1$.',
+    },
+    {
+      id: 'mc_3',
+      question: 'Giá trị nhỏ nhất của hàm số $y = x^3 - 3x + 2$ trên đoạn $[0; 2]$ bằng:',
+      options: ['A. $0$', 'B. $2$', 'C. $4$', 'D. $-2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = 3x^2 - 3 = 0 \\iff x = 1 \\in [0; 2]$. Ta có $y(0) = 2$, $y(1) = 0$, $y(2) = 4$. Vậy $\\min_{[0;2]} y = 0$.',
+    },
+    {
+      id: 'mc_4',
+      question: 'Hàm số $y = x^3 - 3x^2 + 1$ nghịch biến trên khoảng nào dưới đây?',
+      options: ['A. $(0; 2)$', 'B. $(-\\infty; 0)$', 'C. $(2; +\\infty)$', 'D. $(-1; 1)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = 3x^2 - 6x < 0 \\iff 0 < x < 2$. Hàm số nghịch biến trên khoảng $(0; 2)$.',
+    },
+    {
+      id: 'mc_5',
+      question: 'Đồ thị hàm số $y = \\dfrac{x^2 - 2x + 3}{x - 1}$ có đường tiệm cận xiên là:',
+      options: ['A. $y = x - 1$', 'B. $y = x + 1$', 'C. $y = 2x - 1$', 'D. $y = x$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Ta có $\\dfrac{x^2 - 2x + 3}{x - 1} = x - 1 + \\dfrac{2}{x - 1}$. Khi $x \\to \\pm\\infty$, $\\dfrac{2}{x - 1} \\to 0$ nên tiệm cận xiên là $y = x - 1$.',
+    },
+    {
+      id: 'mc_6',
+      question: 'Đường tiệm cận ngang của đồ thị hàm số $y = \\dfrac{3x - 1}{2x + 5}$ là đường thẳng:',
+      options: ['A. $y = \\dfrac{3}{2}$', 'B. $x = -\\dfrac{5}{2}$', 'C. $y = -\\dfrac{1}{5}$', 'D. $y = \\dfrac{2}{3}$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$\\lim_{x \\to \\pm\\infty} \\dfrac{3x - 1}{2x + 5} = \\dfrac{3}{2}$ nên đường tiệm cận ngang là $y = \\dfrac{3}{2}$.',
+    },
+    {
+      id: 'mc_7',
+      question: 'Cho hàm số $y = -x^3 + 3x^2 - 4$. Giá trị cực đại của hàm số bằng:',
+      options: ['A. $0$', 'B. $-4$', 'C. $2$', 'D. $4$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = -3x^2 + 6x = 0 \\iff x = 0$ hoặc $x = 2$. Đạo hàm đổi dấu từ âm sang dương qua $0$ và từ dương sang âm qua $2$, nên $y_{CĐ} = y(2) = -8 + 12 - 4 = 0$.',
+    },
+    {
+      id: 'mc_8',
+      question: 'Cho hàm số $y = f(x)$ có bảng biến thiên như hình vẽ. Hàm số đồng biến trên khoảng nào dưới đây?',
+      options: ['A. $(-1; 1)$', 'B. $(-\\infty; -1)$', 'C. $(1; +\\infty)$', 'D. $(-1; +\\infty)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      visualType: 'variation_table_cubic',
+      explanation: 'Dựa vào bảng biến thiên, trên khoảng $(-1; 1)$ đạo hàm mang dấu dương và đồ thị đi lên nên hàm số đồng biến.',
+    },
+    {
+      id: 'mc_9',
+      question: 'Cho hàm số bậc ba $y = f(x)$ có đồ thị như hình vẽ. Số nghiệm thực phân biệt của phương trình $f(x) = 1$ là:',
+      options: ['A. $3$', 'B. $2$', 'C. $1$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      visualType: 'plot_cubic',
+      explanation: 'Đường thẳng $y = 1$ cắt đồ thị hàm số bậc ba tại $3$ điểm phân biệt.',
+    },
+    {
+      id: 'mc_10',
+      question: 'Hàm số $y = \\dfrac{x + 2}{x - 1}$ có tính chất đơn điệu nào sau đây?',
+      options: [
+        'A. Nghịch biến trên mỗi khoảng $(-\\infty; 1)$ và $(1; +\\infty)$',
+        'B. Đồng biến trên $\\mathbb{R} \\setminus \\{1\\}$',
+        'C. Nghịch biến trên $\\mathbb{R}$',
+        'D. Đồng biến trên mỗi khoảng $(-\\infty; 1)$ và $(1; +\\infty)$',
+      ],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = \\dfrac{-1 - 2}{(x - 1)^2} = \\dfrac{-3}{(x - 1)^2} < 0$ với mọi $x \\ne 1$, nên hàm số nghịch biến trên từng khoảng xác định.',
+    },
+    {
+      id: 'mc_11',
+      question: 'Giá trị lớn nhất của hàm số $y = \\dfrac{2x + 1}{x + 2}$ trên đoạn $[0; 2]$ bằng:',
+      options: ['A. $\\dfrac{5}{4}$', 'B. $\\dfrac{1}{2}$', 'C. $2$', 'D. $1$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = \\dfrac{3}{(x + 2)^2} > 0$ nên hàm số đồng biến trên $[0; 2]$. Vậy $\\max_{[0;2]} y = y(2) = \\dfrac{5}{4}$.',
+    },
+    {
+      id: 'mc_12',
+      question: 'Tổng số đường tiệm cận đứng và tiệm cận ngang của đồ thị hàm số $y = \\dfrac{x + 1}{x^2 - 1}$ là:',
+      options: ['A. $2$', 'B. $3$', 'C. $1$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Rút gọn $y = \\dfrac{1}{x - 1}$ ($x \\ne -1$). Đồ thị có $1$ TCĐ là $x = 1$ và $1$ TCN là $y = 0$. Tổng cộng $2$ đường tiệm cận.',
+    },
+    {
+      id: 'mc_13',
+      question: 'Cho hàm số $y = x^4 - 2x^2 + 3$. Số điểm cực tiểu của hàm số đã cho là:',
+      options: ['A. $2$', 'B. $1$', 'C. $3$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = 4x^3 - 4x = 0 \\iff x = 0, x = \\pm 1$. Vì $a = 1 > 0$ nên hàm trùng phương đạt cực tiểu tại $x = -1$ và $x = 1$ ($2$ điểm cực tiểu).',
+    },
+    {
+      id: 'mc_14',
+      question: 'Tâm đối xứng của đồ thị hàm số phân thức $y = \\dfrac{3x - 2}{x + 4}$ có tọa độ là:',
+      options: ['A. $I(-4; 3)$', 'B. $I(4; 3)$', 'C. $I(-4; -2)$', 'D. $I(3; -4)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Tâm đối xứng là giao điểm hai tiệm cận $x = -4$ và $y = 3$, nên $I(-4; 3)$.',
+    },
+    {
+      id: 'mc_15',
+      question: 'Tìm tất cả giá trị của tham số $m$ để hàm số $y = x^3 - 3mx^2 + 3(m^2 - 1)x$ đạt cực đại tại $x = 1$:',
+      options: ['A. $m = 2$', 'B. $m = 0$', 'C. $m = 1$', 'D. $m = -2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\'(1) = 3 - 6m + 3m^2 - 3 = 3m^2 - 6m = 0 \\iff m = 0$ hoặc $m = 2$. Thử $y\'\'(1) = 6 - 6m < 0 \\iff m > 1 \\implies m = 2$.',
+    },
+    {
+      id: 'mc_16',
+      question: 'Cho hàm số $y = \\sqrt{8 - x^2}$. Giá trị lớn nhất của hàm số bằng:',
+      options: ['A. $2\\sqrt{2}$', 'B. $8$', 'C. $4$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Tập xác định $D = [-2\\sqrt{2}; 2\\sqrt{2}]$. Vì $8 - x^2 \\le 8$ với mọi $x \\in D$, nên $\\max y = \\sqrt{8} = 2\\sqrt{2}$ tại $x = 0$.',
+    },
+    {
+      id: 'mc_17',
+      question: 'Đồ thị hàm số $y = \\dfrac{x^2 + 2x - 2}{x - 1}$ có tâm đối xứng là giao điểm của hai đường tiệm cận. Tung độ của tâm đối xứng là:',
+      options: ['A. $4$', 'B. $1$', 'C. $3$', 'D. $-2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Ta có $y = x + 3 + \\dfrac{1}{x - 1}$, suy ra TCĐ $x = 1$ và TCX $y = x + 3$. Giao điểm $I(1; 4)$ có tung độ bằng $4$.',
+    },
+    {
+      id: 'mc_18',
+      question: 'Phương trình tiếp tuyến của đồ thị hàm số $y = x^3 - 2x + 3$ tại điểm có hoành độ $x_0 = 1$ là:',
+      options: ['A. $y = x + 1$', 'B. $y = x - 1$', 'C. $y = 3x - 1$', 'D. $y = x + 2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y(1) = 2$, $y\'(x) = 3x^2 - 2 \\implies y\'(1) = 1$. Phương trình tiếp tuyến: $y = 1(x - 1) + 2 = x + 1$.',
+    },
+    {
+      id: 'mc_19',
+      question: 'Cho hàm số $y = \\dfrac{x - m}{x + 2}$ đồng biến trên từng khoảng xác định khi và chỉ khi:',
+      options: ['A. $m > -2$', 'B. $m < -2$', 'C. $m \\ge -2$', 'D. $m \\le -2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$y\' = \\dfrac{2 + m}{(x + 2)^2}$. Để hàm số đồng biến trên từng khoảng xác định thì $2 + m > 0 \\iff m > -2$.',
+    },
+    {
+      id: 'mc_20',
+      question: 'Giá trị cực tiểu của hàm số $y = x + \\dfrac{4}{x}$ trên khoảng $(0; +\\infty)$ bằng:',
+      options: ['A. $4$', 'B. $2$', 'C. $-4$', 'D. $5$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Trên $(0; +\\infty)$, $y\' = 1 - \\dfrac{4}{x^2} = 0 \\iff x = 2$. Vậy $y_{CT} = y(2) = 2 + 2 = 4$.',
+    },
+  ];
+
+  const trueFalseQuestions: TrueFalseQuestion[] = [
+    {
+      id: 'tf_1',
+      prompt: 'Cho hàm số $y = f(x) = \\dfrac{2x - 1}{x + 1}$ có đồ thị $(C)$. Xét tính đúng sai của các khẳng định sau:',
+      pointsPerSub: 0.25,
+      visualType: 'plot_rational',
+      items: [
+        { key: 'a', statement: 'Đồ thị $(C)$ có tiệm cận đứng là $x = -1$ và tiệm cận ngang là $y = 2$.', isCorrect: true, explanation: '$\\lim_{x \\to -1} y = \\infty$ và $\\lim_{x \\to \\infty} y = 2$.' },
+        { key: 'b', statement: 'Hàm số đồng biến trên từng khoảng xác định $(-\\infty; -1)$ và $(-1; +\\infty)$.', isCorrect: true, explanation: '$y\' = \\dfrac{3}{(x + 1)^2} > 0, \\forall x \\ne -1$.' },
+        { key: 'c', statement: 'Giao điểm $I(-1; 2)$ của hai đường tiệm cận là tâm đối xứng của đồ thị $(C)$.', isCorrect: true, explanation: 'Tính chất đồ thị hàm phân thức bậc nhất trên bậc nhất.' },
+        { key: 'd', statement: 'Tiếp tuyến của $(C)$ tại điểm có hoành độ $x = 0$ có hệ số góc bằng $1$.', isCorrect: false, explanation: 'Hệ số góc $k = y\'(0) = \\dfrac{3}{(0 + 1)^2} = 3 \\ne 1$.' },
+      ],
+    },
+    {
+      id: 'tf_2',
+      prompt: 'Cho hàm số bậc ba $y = f(x) = x^3 - 3x^2 + 2$ có đồ thị $(C)$. Xét các mệnh đề sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Hàm số đồng biến trên các khoảng $(-\\infty; 0)$ và $(2; +\\infty)$.', isCorrect: true, explanation: '$f\'(x) = 3x^2 - 6x > 0 \\iff x < 0$ hoặc $x > 2$.' },
+        { key: 'b', statement: 'Hàm số đạt cực đại tại $x = 0$ với $y_{CĐ} = 2$ và đạt cực tiểu tại $x = 2$ với $y_{CT} = -2$.', isCorrect: true, explanation: 'Thay $x = 0, x = 2$ vào $f(x)$ và xét dấu $f\'(x)$.' },
+        { key: 'c', statement: 'Giá trị lớn nhất của hàm số trên đoạn $[-1; 2]$ bằng $2$.', isCorrect: true, explanation: '$f(-1) = -2$, $f(0) = 2$, $f(2) = -2$, nên $\\max_{[-1;2]} f(x) = 2$.' },
+        { key: 'd', statement: 'Điểm uốn của đồ thị $(C)$ là điểm $U(1; 2)$.', isCorrect: false, explanation: '$f\'\'(x) = 6x - 6 = 0 \\iff x = 1 \\implies f(1) = 0$, tâm đối xứng là $U(1; 0)$.' },
+      ],
+    },
+    {
+      id: 'tf_3',
+      prompt: 'Cho hàm số $y = f(x) = \\dfrac{x^2 - 2x + 2}{x - 1}$ có đồ thị $(C)$. Xét tính đúng sai của các nhận định sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Tập xác định của hàm số là $\\mathcal{D} = \\mathbb{R} \\setminus \\{1\\}$.', isCorrect: true, explanation: 'Mẫu số $x - 1 \\ne 0 \\iff x \\ne 1$.' },
+        { key: 'b', statement: 'Đồ thị hàm số có tiệm cận đứng $x = 1$ và tiệm cận xiên $y = x - 1$.', isCorrect: true, explanation: '$f(x) = x - 1 + \\dfrac{1}{x - 1}$.' },
+        { key: 'c', statement: 'Hàm số đạt cực tiểu tại $x = 2$ và cực đại tại $x = 0$.', isCorrect: true, explanation: '$f\'(x) = 1 - \\dfrac{1}{(x - 1)^2} = 0 \\iff x = 0$ hoặc $x = 2$; $f\'$ đổi dấu $(+)$ sang $(-)$ tại $0$ và $(-)$ sang $(+)$ tại $2$.' },
+        { key: 'd', statement: 'Giá trị nhỏ nhất của hàm số trên khoảng $(1; +\\infty)$ bằng $1$.', isCorrect: false, explanation: 'Trên $(1; +\\infty)$, $f(x) \\ge f(2) = 2$, giá trị nhỏ nhất là $2$.' },
+      ],
+    },
+    {
+      id: 'tf_4',
+      prompt: 'Chi phí để sản xuất $x$ sản phẩm mỗi ngày ($1 \\le x \\le 100$) của một xưởng được cho bởi hàm số $C(x) = x^2 + 20x + 400$ (nghìn đồng). Chi phí trung bình cho mỗi sản phẩm là $\\overline{C}(x) = \\dfrac{C(x)}{x}$. Xét các khẳng định sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Hàm chi phí trung bình là $\\overline{C}(x) = x + 20 + \\dfrac{400}{x}$.', isCorrect: true, explanation: 'Chia từng hạng tử của $C(x)$ cho $x$.' },
+        { key: 'b', statement: 'Đạo hàm của hàm số $\\overline{C}(x)$ là $\\overline{C}\'(x) = 1 - \\dfrac{400}{x^2}$.', isCorrect: true, explanation: 'Áp dụng công thức đạo hàm cơ bản.' },
+        { key: 'c', statement: 'Chi phí trung bình đạt giá trị nhỏ nhất khi xưởng sản xuất $x = 20$ sản phẩm mỗi ngày.', isCorrect: true, explanation: '$\\overline{C}\'(x) = 0 \\iff x = 20 \\in [1; 100]$ và $\\overline{C}\'$ đổi dấu từ âm sang dương.' },
+        { key: 'd', statement: 'Giá trị nhỏ nhất của chi phí trung bình bằng $50$ nghìn đồng/sản phẩm.', isCorrect: false, explanation: '$\\overline{C}(20) = 20 + 20 + 20 = 60$ nghìn đồng.' },
+      ],
+    },
+  ];
+
+  const fnShortAnswers: EssayQuestion[] = [
+    {
+      id: 'short_1',
+      type: 'short_answer',
+      question: 'Cho hàm số $y = x^3 - 3x^2 + 2$ có đồ thị $(C)$ với hai điểm cực trị là $A$ và $B$. Tính bình phương độ dài đoạn thẳng $AB$ (tức tính $AB^2$).',
+      maxPoints: 0.5,
+      shortAnswerKey: '20',
+      rubric: [{ step: 'Bước 1', description: 'Hai điểm cực trị là $A(0; 2)$ và $B(2; -2) \\implies AB^2 = (2 - 0)^2 + (-2 - 2)^2 = 4 + 16 = 20$.', points: 0.5 }],
+    },
+    {
+      id: 'short_2',
+      type: 'short_answer',
+      question: 'Tìm giá trị nhỏ nhất của hàm số $y = x + \\dfrac{9}{x}$ trên đoạn $[1; 4]$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '6',
+      rubric: [{ step: 'Bước 1', description: '$y\' = 1 - \\dfrac{9}{x^2} = 0 \\iff x = 3 \\in [1; 4]$. Ta có $y(1) = 10, y(3) = 6, y(4) = 6.25 \\implies \\min = 6$.', points: 0.5 }],
+    },
+    {
+      id: 'short_3',
+      type: 'short_answer',
+      question: 'Đồ thị hàm số $y = \\dfrac{x^2 + 3x + 5}{x + 1}$ có đường tiệm cận xiên là $y = ax + b$. Tính giá trị biểu thức $T = a + 2b$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '5',
+      rubric: [{ step: 'Bước 1', description: '$y = x + 2 + \\dfrac{3}{x + 1} \\implies a = 1, b = 2 \\implies T = 1 + 2(2) = 5$.', points: 0.5 }],
+    },
+    {
+      id: 'short_4',
+      type: 'short_answer',
+      question: 'Có bao nhiêu giá trị nguyên của tham số $m$ để hàm số $y = \\dfrac{1}{3}x^3 - mx^2 + (2m + 3)x + 1$ đồng biến trên $\\mathbb{R}$?',
+      maxPoints: 0.5,
+      shortAnswerKey: '5',
+      rubric: [{ step: 'Bước 1', description: '$y\' = x^2 - 2mx + 2m + 3 \\ge 0, \\forall x \\in \\mathbb{R} \\iff \\Delta\' = m^2 - 2m - 3 \\le 0 \\iff -1 \\le m \\le 3$. Có $5$ giá trị nguyên: $-1, 0, 1, 2, 3$.', points: 0.5 }],
+    },
+    {
+      id: 'short_5',
+      type: 'short_answer',
+      question: 'Từ một tấm tôn hình vuông cạnh $12$ cm, người ta cắt ở bốn góc bốn hình vuông bằng nhau cạnh $x$ ($0 < x < 6$) rồi gập lên thành một cái hộp không nắp có thể tích $V(x) = x(12 - 2x)^2$. Tìm $x$ (cm) để thể tích của hộp là lớn nhất.',
+      maxPoints: 0.5,
+      shortAnswerKey: '2',
+      rubric: [{ step: 'Bước 1', description: '$V\'(x) = (12 - 2x)(12 - 6x) = 0 \\iff x = 2 \\in (0; 6)$. Tại $x = 2$, $V$ đạt giá trị lớn nhất $V(2) = 128\\text{ cm}^3$.', points: 0.5 }],
+    },
+    {
+      id: 'short_6',
+      type: 'short_answer',
+      question: 'Tìm tổng số đường tiệm cận đứng và tiệm cận ngang của đồ thị hàm số $y = \\dfrac{x - 1}{x^2 - 4}$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '3',
+      rubric: [{ step: 'Bước 1', description: 'Đồ thị có $2$ tiệm cận đứng $x = 2, x = -2$ và $1$ tiệm cận ngang $y = 0$. Tổng cộng $3$ tiệm cận.', points: 0.5 }],
+    },
+  ];
+
+  const fnEssayQuestions: EssayQuestion[] = [
+    {
+      id: 'essay_fn_1',
+      type: 'essay',
+      question: 'Cho hàm số $y = f(x) = x^3 - 3x^2 + 2$. Khảo sát sự biến thiên, tìm cực trị và tìm tất cả các giá trị thực của tham số $m$ để phương trình $|x^3 - 3x^2 + 2| = m$ có đúng $6$ nghiệm thực phân biệt.',
+      maxPoints: 1.5,
+      shortAnswerKey: '0 < m < 2',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Tính $y\' = 3x^2 - 6x = 0 \\iff x = 0$ ($y_{CĐ} = 2$) hoặc $x = 2$ ($y_{CT} = -2$).', points: 0.5 },
+        { step: 'Bước 2 (0.5 điểm)', description: 'Suy ra đồ thị $y = |f(x)|$ bằng cách giữ nguyên phần trên $Ox$ và lấy đối xứng phần dưới $Ox$ lên trên.', points: 0.5 },
+        { step: 'Bước 3 (0.5 điểm)', description: 'Đường thẳng $y = m$ cắt đồ thị tại $6$ điểm phân biệt khi và chỉ khi $0 < m < 2$.', points: 0.5 },
+      ],
+    },
+    {
+      id: 'essay_fn_2',
+      type: 'essay',
+      question: 'Một hồ bơi hình chữ nhật có chu vi $120$ mét. Thiết lập hàm số biểu diễn diện tích mặt nước theo chiều rộng $x$ ($0 < x < 60$) và tìm kích thước của hồ bơi để diện tích mặt nước đạt giá trị lớn nhất.',
+      maxPoints: 1.5,
+      shortAnswerKey: '900',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Chiều dài là $60 - x$. Diện tích $S(x) = x(60 - x) = -x^2 + 60x$ với $x \\in (0; 60)$.', points: 0.5 },
+        { step: 'Bước 2 (0.5 điểm)', description: '$S\'(x) = -2x + 60 = 0 \\iff x = 30$.', points: 0.5 },
+        { step: 'Bước 3 (0.5 điểm)', description: 'Kết luận hồ bơi là hình vuông cạnh $30\\text{ m} \\times 30\\text{ m}$ có diện tích lớn nhất bằng $900\\text{ m}^2$.', points: 0.5 },
+      ],
+    },
+  ];
+
+  const essays: EssayQuestion[] = part3Type === 'short_answer' ? fnShortAnswers : fnEssayQuestions;
+
+  return {
+    id: `exam-${Date.now()}`,
+    title: examTitle,
+    examCode,
+    grade: '12',
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: cleanTopic,
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice,
+    trueFalseQuestions,
+    essays,
+    part4: fnEssayQuestions,
+  };
+}
+
+function buildGrade12IntegralsExam(
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  fileName: string,
+  topic: string = ''
+): Exam {
+  const examCode = `TICHPHAN12-${suffix}`;
+  const cleanTopic = topic || 'Nguyên Hàm, Tích Phân & Ứng Dụng';
+  const examTitle = fileName
+    ? `ĐỀ KIỂM TRA NGUYÊN HÀM & TÍCH PHÂN LỚP 12 - (${cleanTopic.toUpperCase()})`
+    : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${cleanTopic.toUpperCase()}`;
+
+  const multipleChoice: MultipleChoiceQuestion[] = [
+    {
+      id: 'mc_1',
+      question: 'Họ tất cả các nguyên hàm của hàm số $f(x) = e^{2x} + \\cos x$ là:',
+      options: ['A. $\\dfrac{1}{2}e^{2x} + \\sin x + C$', 'B. $2e^{2x} - \\sin x + C$', 'C. $e^{2x} + \\sin x + C$', 'D. $\\dfrac{1}{2}e^{2x} - \\sin x + C$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$\\int (e^{2x} + \\cos x)\\,\\mathrm{d}x = \\dfrac{1}{2}e^{2x} + \\sin x + C$.',
+    },
+    {
+      id: 'mc_2',
+      question: 'Giá trị của tích phân $I = \\int_0^1 (2x + 1)\\,\\mathrm{d}x$ bằng:',
+      options: ['A. $2$', 'B. $1$', 'C. $3$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$I = [x^2 + x]_0^1 = 2$.',
+    },
+    {
+      id: 'mc_3',
+      question: 'Diện tích hình phẳng giới hạn bởi đồ thị hàm số $y = x^2$ và đường thẳng $y = 2x$ bằng:',
+      options: ['A. $\\dfrac{4}{3}$', 'B. $\\dfrac{2}{3}$', 'C. $2$', 'D. $\\dfrac{1}{3}$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$S = \\int_0^2 (2x - x^2)\\,\\mathrm{d}x = \\left[x^2 - \\dfrac{x^3}{3}\\right]_0^2 = \\dfrac{4}{3}$.',
+    },
+    {
+      id: 'mc_4',
+      question: 'Nguyên hàm của hàm số $f(x) = \\dfrac{1}{x} + 3x^2$ trên khoảng $(0; +\\infty)$ là:',
+      options: ['A. $\\ln x + x^3 + C$', 'B. $-\\dfrac{1}{x^2} + 6x + C$', 'C. $\\ln x + 3x^3 + C$', 'D. $\\ln|x| + \\dfrac{x^3}{3} + C$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$\\int \\left(\\dfrac{1}{x} + 3x^2\\right)\\,\\mathrm{d}x = \\ln x + x^3 + C$ với $x > 0$.',
+    },
+    {
+      id: 'mc_5',
+      question: 'Biết $\\int_1^3 f(x)\\,\\mathrm{d}x = 5$ và $\\int_1^3 g(x)\\,\\mathrm{d}x = -2$. Khi đó $\\int_1^3 [2f(x) - g(x)]\\,\\mathrm{d}x$ bằng:',
+      options: ['A. $12$', 'B. $8$', 'C. $3$', 'D. $7$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$2(5) - (-2) = 12$.',
+    },
+    {
+      id: 'mc_6',
+      question: 'Thể tích khối tròn xoay thu được khi quay hình phẳng giới hạn bởi $y = \\sqrt{x}$, $y = 0$, $x = 0$, $x = 4$ quanh trục $Ox$ là:',
+      options: ['A. $8\\pi$', 'B. $4\\pi$', 'C. $16\\pi$', 'D. $8$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$V = \\pi \\int_0^4 x\\,\\mathrm{d}x = \\pi \\left[\\dfrac{x^2}{2}\\right]_0^4 = 8\\pi$.',
+    },
+    {
+      id: 'mc_7',
+      question: 'Tìm nguyên hàm $F(x)$ của hàm số $f(x) = 4x^3 - 2x$ thỏa mãn $F(1) = 3$:',
+      options: ['A. $F(x) = x^4 - x^2 + 3$', 'B. $F(x) = x^4 - x^2 + 2$', 'C. $F(x) = x^4 - 2x^2 + 4$', 'D. $F(x) = 12x^2 - 2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$F(x) = x^4 - x^2 + C$, vì $F(1) = 1 - 1 + C = 3 \\implies C = 3$.',
+    },
+    {
+      id: 'mc_8',
+      question: 'Giá trị của tích phân $\\int_0^{\\frac{\\pi}{2}} \\sin x\\,\\mathrm{d}x$ bằng:',
+      options: ['A. $1$', 'B. $0$', 'C. $-1$', 'D. $2$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$[-\\cos x]_0^{\\pi/2} = 0 - (-1) = 1$.',
+    },
+    {
+      id: 'mc_9',
+      question: 'Biết $\\int_0^2 f(x)\\,\\mathrm{d}x = 3$ và $\\int_2^5 f(x)\\,\\mathrm{d}x = 7$. Khi đó $\\int_0^5 f(x)\\,\\mathrm{d}x$ bằng:',
+      options: ['A. $10$', 'B. $4$', 'C. $-4$', 'D. $21$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$\\int_0^5 f(x)\\,\\mathrm{d}x = \\int_0^2 f(x)\\,\\mathrm{d}x + \\int_2^5 f(x)\\,\\mathrm{d}x = 3 + 7 = 10$.',
+    },
+    {
+      id: 'mc_10',
+      question: 'Họ nguyên hàm của hàm số $f(x) = \\dfrac{1}{2x + 1}$ là:',
+      options: ['A. $\\dfrac{1}{2}\\ln|2x + 1| + C$', 'B. $\\ln|2x + 1| + C$', 'C. $2\\ln|2x + 1| + C$', 'D. $-\\dfrac{2}{(2x + 1)^2} + C$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$\\int \\dfrac{\\mathrm{d}x}{2x + 1} = \\dfrac{1}{2}\\ln|2x + 1| + C$.',
+    },
+    {
+      id: 'mc_11',
+      question: 'Tính tích phân $I = \\int_1^e \\dfrac{1}{x}\\,\\mathrm{d}x$:',
+      options: ['A. $1$', 'B. $e$', 'C. $e - 1$', 'D. $0$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$I = [\\ln x]_1^e = \\ln e - \\ln 1 = 1$.',
+    },
+    {
+      id: 'mc_12',
+      question: 'Công thức tính diện tích hình phẳng giới hạn bởi hai đồ thị $y = f(x)$, $y = g(x)$ và hai đường thẳng $x = a$, $x = b$ ($a < b$) là:',
+      options: [
+        'A. $S = \\int_a^b |f(x) - g(x)|\\,\\mathrm{d}x$',
+        'B. $S = \\int_a^b [f(x) - g(x)]\\,\\mathrm{d}x$',
+        'C. $S = \\pi\\int_a^b [f(x) - g(x)]^2\\,\\mathrm{d}x$',
+        'D. $S = \\left|\\int_a^b [f(x) + g(x)]\\,\\mathrm{d}x\\right|$',
+      ],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Theo SGK GDPT 2018: $S = \\int_a^b |f(x) - g(x)|\\,\\mathrm{d}x$.',
+    },
+  ];
+
+  const trueFalseQuestions: TrueFalseQuestion[] = [
+    {
+      id: 'tf_1',
+      prompt: 'Một vật chuyển động thẳng với vận tốc $v(t) = -t^2 + 6t$ (m/s) trong khoảng thời gian từ $t = 0$ đến khi dừng hẳn ($t > 0$). Xét các khẳng định sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Vật dừng hẳn tại thời điểm $t = 6$ giây.', isCorrect: true, explanation: '$v(t) = 0 \\iff t = 6$.' },
+        { key: 'b', statement: 'Quãng đường vật đi được trong $3$ giây đầu tiên là $18$ mét.', isCorrect: true, explanation: '$s = \\int_0^3 (-t^2 + 6t)\\,\\mathrm{d}t = [-t^3/3 + 3t^2]_0^3 = -9 + 27 = 18$.' },
+        { key: 'c', statement: 'Quãng đường vật đi được từ $t = 0$ đến khi dừng hẳn là $36$ mét.', isCorrect: true, explanation: '$\\int_0^6 (-t^2 + 6t)\\,\\mathrm{d}t = -72 + 108 = 36$.' },
+        { key: 'd', statement: 'Quãng đường đi được trong $6$ giây bằng $72$ mét.', isCorrect: false, explanation: 'Kết quả đúng là $36$ mét.' },
+      ],
+    },
+    {
+      id: 'tf_2',
+      prompt: 'Cho hàm số $f(x) = 3x^2 - 2x + 1$ và $F(x)$ là một nguyên hàm của $f(x)$ thỏa mãn $F(0) = 2$. Xét tính đúng sai:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: '$F(x) = x^3 - x^2 + x + 2$.', isCorrect: true },
+        { key: 'b', statement: '$F(1) = 3$.', isCorrect: true },
+        { key: 'c', statement: '$\\int_0^2 f(x)\\,\\mathrm{d}x = F(2) - F(0) = 6$.', isCorrect: true },
+        { key: 'd', statement: '$\\int_0^1 f(x)\\,\\mathrm{d}x = 3$.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_3',
+      prompt: 'Cho hình phẳng $(H)$ giới hạn bởi đồ thị hàm số $y = x^2$, trục hoành và đường thẳng $x = 2$. Xét các mệnh đề:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Diện tích hình phẳng $(H)$ bằng $S = \\int_0^2 x^2\\,\\mathrm{d}x = \\dfrac{8}{3}$.', isCorrect: true },
+        { key: 'b', statement: 'Thể tích khối tròn xoay khi quay $(H)$ quanh trục $Ox$ là $V = \\pi\\int_0^2 x^4\\,\\mathrm{d}x$.', isCorrect: true },
+        { key: 'c', statement: 'Giá trị thể tích $V$ bằng $\\dfrac{32\\pi}{5}$.', isCorrect: true },
+        { key: 'd', statement: 'Diện tích hình phẳng $(H)$ lớn hơn $3$.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_4',
+      prompt: 'Cho tích phân $I = \\int_0^1 (e^x + 2x)\\,\\mathrm{d}x$. Xét các khẳng định:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Một nguyên hàm của $e^x + 2x$ là $e^x + x^2$.', isCorrect: true },
+        { key: 'b', statement: '$I = e$.', isCorrect: true },
+        { key: 'c', statement: 'Tích phân $\\int_0^1 2x\\,\\mathrm{d}x = 1$.', isCorrect: true },
+        { key: 'd', statement: '$\\int_0^1 e^x\\,\\mathrm{d}x = e$.', isCorrect: false },
+      ],
+    },
+  ];
+
+  const intShort: EssayQuestion[] = [
+    {
+      id: 'short_1',
+      type: 'short_answer',
+      question: 'Tính diện tích hình phẳng giới hạn bởi parabol $y = x^2 - 4x + 3$ và trục hoành $Ox$ (làm tròn đến hàng phần trăm).',
+      maxPoints: 0.5,
+      shortAnswerKey: '1.33',
+      rubric: [{ step: 'Bước 1', description: '$S = \\int_1^3 |x^2 - 4x + 3|\\,\\mathrm{d}x = \\dfrac{4}{3} \\approx 1.33$.', points: 0.5 }],
+    },
+    {
+      id: 'short_2',
+      type: 'short_answer',
+      question: 'Một chất điểm chuyển động với gia tốc $a(t) = 6t + 2$ (m/s$^2$). Vận tốc ban đầu $v(0) = 5$ m/s. Tính vận tốc của chất điểm tại thời điểm $t = 3$ giây.',
+      maxPoints: 0.5,
+      shortAnswerKey: '38',
+      rubric: [{ step: 'Bước 1', description: '$v(t) = 3t^2 + 2t + 5 \\implies v(3) = 27 + 6 + 5 = 38$.', points: 0.5 }],
+    },
+    {
+      id: 'short_3',
+      type: 'short_answer',
+      question: 'Tính giá trị tích phân $I = \\int_0^2 (3x^2 + 4x + 1)\\,\\mathrm{d}x$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '18',
+      rubric: [{ step: 'Bước 1', description: '$I = [x^3 + 2x^2 + x]_0^2 = 8 + 8 + 2 = 18$.', points: 0.5 }],
+    },
+    {
+      id: 'short_4',
+      type: 'short_answer',
+      question: 'Biết $F(x)$ là nguyên hàm của $f(x) = 2x + 3$ thỏa mãn $F(1) = 6$. Tính $F(4)$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '30',
+      rubric: [{ step: 'Bước 1', description: '$F(x) = x^2 + 3x + 2 \\implies F(4) = 16 + 12 + 2 = 30$.', points: 0.5 }],
+    },
+    {
+      id: 'short_5',
+      type: 'short_answer',
+      question: 'Quay hình phẳng giới hạn bởi $y = \\sqrt{3}x$, trục $Ox$ và $x = 2$ quanh trục $Ox$ tạo thành khối tròn xoay có thể tích $V = k\\pi$. Tìm giá trị của $k$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '8',
+      rubric: [{ step: 'Bước 1', description: '$V = \\pi \\int_0^2 3x^2\\,\\mathrm{d}x = \\pi [x^3]_0^2 = 8\\pi \\implies k = 8$.', points: 0.5 }],
+    },
+    {
+      id: 'short_6',
+      type: 'short_answer',
+      question: 'Biết $\\int_1^3 f(x)\\,\\mathrm{d}x = 6$ và $\\int_3^7 f(x)\\,\\mathrm{d}x = 14$. Tính $\\int_1^7 2f(x)\\,\\mathrm{d}x$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '40',
+      rubric: [{ step: 'Bước 1', description: '$2(6 + 14) = 40$.', points: 0.5 }],
+    },
+  ];
+
+  const intEssays: EssayQuestion[] = [
+    {
+      id: 'essay_int_1',
+      type: 'essay',
+      question: 'Tính diện tích hình phẳng giới hạn bởi hai đường cong $y = x^2 - 2x$ và $y = x + 4$.',
+      maxPoints: 1.5,
+      shortAnswerKey: '20.83',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Phương trình hoành độ giao điểm: $x^2 - 3x - 4 = 0 \\iff x = -1$ hoặc $x = 4$.', points: 0.5 },
+        { step: 'Bước 2 (1.0 điểm)', description: '$S = \\int_{-1}^4 |x^2 - 3x - 4|\\,\\mathrm{d}x = \\dfrac{125}{6}$.', points: 1.0 },
+      ],
+    },
+    {
+      id: 'essay_int_2',
+      type: 'essay',
+      question: 'Một vật bắt đầu chuyển động với vận tốc $v(t) = 4t + 3$ (m/s). Tính quãng đường vật đi được sau $5$ giây đầu tiên.',
+      maxPoints: 1.5,
+      shortAnswerKey: '65',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Thiết lập công thức quãng đường $S = \\int_0^5 (4t + 3)\\,\\mathrm{d}t$.', points: 0.5 },
+        { step: 'Bước 2 (1.0 điểm)', description: '$S = [2t^2 + 3t]_0^5 = 50 + 15 = 65$ (m).', points: 1.0 },
+      ],
+    },
+  ];
+
+  return {
+    id: `exam-${Date.now()}`,
+    title: examTitle,
+    examCode,
+    grade: '12',
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: cleanTopic,
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice,
+    trueFalseQuestions,
+    essays: part3Type === 'short_answer' ? intShort : intEssays,
+    part4: intEssays,
+  };
+}
+
+function buildGrade12ProbabilityExam(
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  fileName: string,
+  topic: string = ''
+): Exam {
+  const examCode = `XSTK12-${suffix}`;
+  const cleanTopic = topic || 'Xác Suất Có Điều Kiện & Thống Kê Ghép Nhóm';
+  const examTitle = fileName
+    ? `ĐỀ KIỂM TRA XÁC SUẤT & THỐNG KÊ LỚP 12 - (${cleanTopic.toUpperCase()})`
+    : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${cleanTopic.toUpperCase()}`;
+
+  const multipleChoice: MultipleChoiceQuestion[] = [
+    {
+      id: 'mc_1',
+      question: 'Cho hai biến cố $A$ và $B$ độc lập nhau, $P(A) = 0.4$ và $P(B) = 0.5$. Xác suất của biến cố giao $P(AB)$ bằng:',
+      options: ['A. $0.20$', 'B. $0.90$', 'C. $0.10$', 'D. $0.50$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Vì $A, B$ độc lập nên $P(AB) = P(A)P(B) = 0.20$.',
+    },
+    {
+      id: 'mc_2',
+      question: 'Cho hai biến cố $A$ và $B$ với $P(B) > 0$. Công thức tính xác suất có điều kiện $P(A|B)$ là:',
+      options: ['A. $\\dfrac{P(AB)}{P(B)}$', 'B. $\\dfrac{P(AB)}{P(A)}$', 'C. $P(A) + P(B)$', 'D. $P(A) \\cdot P(B)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Theo định nghĩa xác suất có điều kiện: $P(A|B) = \\dfrac{P(AB)}{P(B)}$.',
+    },
+    {
+      id: 'mc_3',
+      question: 'Tứ phân vị thứ ba $Q_3$ trong mẫu số liệu ghép nhóm có cỡ mẫu $n$ tương ứng với vị trí nào?',
+      options: ['A. $\\dfrac{3n}{4}$', 'B. $\\dfrac{n}{4}$', 'C. $\\dfrac{n}{2}$', 'D. $n$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Tứ phân vị thứ ba chia $75\\%$ số liệu, tương ứng vị trí $\\dfrac{3n}{4}$.',
+    },
+    {
+      id: 'mc_4',
+      question: 'Giá trị đại diện của nhóm $[a; b)$ trong bảng tần số ghép nhóm là:',
+      options: ['A. $\\dfrac{a + b}{2}$', 'B. $a + b$', 'C. $b - a$', 'D. $a$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Giá trị đại diện của nhóm $[a; b)$ bằng trung bình cộng hai đầu mút $\\dfrac{a + b}{2}$.',
+    },
+    {
+      id: 'mc_5',
+      question: 'Cho bảng tần số ghép nhóm thời gian tự học (phút/ngày) của $40$ học sinh. Khoảng biến thiên của mẫu số liệu ghép nhóm bằng:',
+      options: ['A. $60$', 'B. $45$', 'C. $40$', 'D. $15$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      visualType: 'statistics_table',
+      explanation: 'Khoảng biến thiên bằng hiệu giữa đầu mút phải của nhóm cuối và đầu mút trái của nhóm đầu.',
+    },
+    {
+      id: 'mc_6',
+      question: 'Cho $P(A) = 0.6$, $P(B|A) = 0.5$. Giá trị của $P(AB)$ bằng:',
+      options: ['A. $0.3$', 'B. $1.1$', 'C. $0.83$', 'D. $0.1$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$P(AB) = P(A) \\cdot P(B|A) = 0.6 \\times 0.5 = 0.3$.',
+    },
+    {
+      id: 'mc_7',
+      question: 'Nếu tất cả các giá trị trong mẫu số liệu đều bằng nhau thì độ lệch chuẩn của mẫu bằng bao nhiêu?',
+      options: ['A. $0$', 'B. $1$', 'C. $-1$', 'D. Không xác định'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Khi mọi giá trị bằng số trung bình, độ lệch bằng $0$ nên phương sai và độ lệch chuẩn đều bằng $0$.',
+    },
+    {
+      id: 'mc_8',
+      question: 'Cho mẫu số liệu gồm các giá trị $2; 4; 6; 8$. Phương sai của mẫu số liệu bằng:',
+      options: ['A. $5$', 'B. $4$', 'C. $2$', 'D. $2.5$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Số trung bình $\\overline{x} = 5$. Phương sai $s^2 = \\dfrac{9 + 1 + 1 + 9}{4} = 5$.',
+    },
+    {
+      id: 'mc_9',
+      question: 'Biết $P(A) = 0.3$, $P(A^c) = 0.7$, $P(B|A) = 0.8$ và $P(B|A^c) = 0.4$. Theo công thức xác suất toàn phần, $P(B)$ bằng:',
+      options: ['A. $0.52$', 'B. $0.24$', 'C. $0.28$', 'D. $0.60$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$P(B) = 0.3 \\times 0.8 + 0.7 \\times 0.4 = 0.24 + 0.28 = 0.52$.',
+    },
+    {
+      id: 'mc_10',
+      question: 'Gieo một con xúc xắc cân đối đồng chất hai lần. Xác suất để tổng số chấm bằng $7$ là:',
+      options: ['A. $\\dfrac{1}{6}$', 'B. $\\dfrac{5}{36}$', 'C. $\\dfrac{7}{36}$', 'D. $\\dfrac{1}{12}$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Có $6$ cặp thỏa mãn trên tổng $36$ khả năng, xác suất là $\\dfrac{1}{6}$.',
+    },
+    {
+      id: 'mc_11',
+      question: 'Độ dài của nhóm $[15; 25)$ bằng:',
+      options: ['A. $10$', 'B. $20$', 'C. $40$', 'D. $5$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Độ dài nhóm $[a; b)$ bằng $b - a = 25 - 15 = 10$.',
+    },
+    {
+      id: 'mc_12',
+      question: 'Khoảng tứ phân vị $\\Delta_Q$ được tính bởi công thức nào?',
+      options: ['A. $Q_3 - Q_1$', 'B. $Q_3 + Q_1$', 'C. $Q_2 - Q_1$', 'D. $\\dfrac{Q_3 - Q_1}{2}$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$.',
+    },
+  ];
+
+  const trueFalseQuestions: TrueFalseQuestion[] = [
+    {
+      id: 'tf_1',
+      prompt: 'Một hộp chứa $10$ viên bi gồm $6$ bi đỏ và $4$ bi xanh. Rút ngẫu nhiên lần lượt $2$ viên không hoàn lại. Gọi $A$ là biến cố viên thứ nhất màu đỏ, $B$ là biến cố viên thứ hai màu đỏ. Xét các mệnh đề sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Xác suất để viên thứ nhất màu đỏ là $P(A) = 0.6$.', isCorrect: true },
+        { key: 'b', statement: 'Xác suất có điều kiện $P(B|A) = \\dfrac{5}{9}$.', isCorrect: true },
+        { key: 'c', statement: 'Xác suất để cả hai viên đều màu đỏ bằng $P(AB) = \\dfrac{1}{3}$.', isCorrect: true },
+        { key: 'd', statement: 'Hai biến cố $A$ và $B$ là hai biến cố độc lập.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_2',
+      prompt: 'Trong một nhà máy, dây chuyền I sản xuất $60\\%$ sản phẩm với tỉ lệ phế phẩm $2\\%$, dây chuyền II sản xuất $40\\%$ sản phẩm với tỉ lệ phế phẩm $5\\%$. Chọn ngẫu nhiên một sản phẩm. Xét các khẳng định:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Xác suất chọn được sản phẩm do dây chuyền I sản xuất là $0.6$.', isCorrect: true },
+        { key: 'b', statement: 'Xác suất chọn được phế phẩm từ dây chuyền II là $0.05$.', isCorrect: true },
+        { key: 'c', statement: 'Xác suất chọn được phế phẩm của nhà máy là $0.032$.', isCorrect: true },
+        { key: 'd', statement: 'Nếu sản phẩm lấy ra là phế phẩm thì xác suất nó thuộc dây chuyền I lớn hơn $0.5$.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_3',
+      prompt: 'Xét bảng tần số ghép nhóm biểu diễn kết quả đo cân nặng của $40$ học sinh khối 12. Xét tính đúng sai:',
+      pointsPerSub: 0.25,
+      visualType: 'statistics_table',
+      items: [
+        { key: 'a', statement: 'Khoảng tứ phân vị không bị ảnh hưởng bởi các giá trị bất thường quá lớn hoặc quá nhỏ ở hai đầu.', isCorrect: true },
+        { key: 'b', statement: 'Độ lệch chuẩn là căn bậc hai số học của phương sai.', isCorrect: true },
+        { key: 'c', statement: 'Tứ phân vị thứ hai $Q_2$ trùng với trung vị $M_e$ của mẫu số liệu ghép nhóm.', isCorrect: true },
+        { key: 'd', statement: 'Phương sai của một mẫu số liệu có thể nhận giá trị âm.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_4',
+      prompt: 'Cho hai biến cố $A, B$ thỏa mãn $P(A) = 0.5$, $P(B) = 0.4$ và $P(AB) = 0.2$. Xét tính đúng sai:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: '$A$ và $B$ là hai biến cố độc lập.', isCorrect: true },
+        { key: 'b', statement: '$P(A|B) = 0.5$.', isCorrect: true },
+        { key: 'c', statement: '$P(A \\cup B) = 0.7$.', isCorrect: true },
+        { key: 'd', statement: '$A$ và $B$ là hai biến cố xung khắc.', isCorrect: false },
+      ],
+    },
+  ];
+
+  const probShort: EssayQuestion[] = [
+    {
+      id: 'short_1',
+      type: 'short_answer',
+      question: 'Xác suất bắn trúng bia của một xạ thủ là $0.8$. Xạ thủ bắn độc lập $3$ phát. Tính xác suất để xạ thủ bắn trúng đúng $2$ phát.',
+      maxPoints: 0.5,
+      shortAnswerKey: '0.384',
+      rubric: [{ step: 'Bước 1', description: '$C_3^2 (0.8)^2 (0.2) = 0.384$.', points: 0.5 }],
+    },
+    {
+      id: 'short_2',
+      type: 'short_answer',
+      question: 'Cho $P(A) = 0.4$, $P(B) = 0.5$ và $P(A \\cup B) = 0.7$. Tính $P(A|B)$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '0.4',
+      rubric: [{ step: 'Bước 1', description: '$P(AB) = 0.4 + 0.5 - 0.7 = 0.2 \\implies P(A|B) = 0.2 / 0.5 = 0.4$.', points: 0.5 }],
+    },
+    {
+      id: 'short_3',
+      type: 'short_answer',
+      question: 'Một lớp có $25$ học sinh nam và $15$ học sinh nữ. Chọn ngẫu nhiên $2$ học sinh. Tính xác suất cả $2$ học sinh được chọn đều là nữ (làm tròn kết quả đến hàng phần trăm).',
+      maxPoints: 0.5,
+      shortAnswerKey: '0.13',
+      rubric: [{ step: 'Bước 1', description: '$\\dfrac{C_{15}^2}{C_{40}^2} = \\dfrac{105}{780} \\approx 0.13$.', points: 0.5 }],
+    },
+    {
+      id: 'short_4',
+      type: 'short_answer',
+      question: 'Tính phương sai của mẫu số liệu gồm $5$ giá trị: $4; 6; 8; 10; 12$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '8',
+      rubric: [{ step: 'Bước 1', description: '$\\overline{x} = 8 \\implies s^2 = \\dfrac{16 + 4 + 0 + 4 + 16}{5} = 8$.', points: 0.5 }],
+    },
+    {
+      id: 'short_5',
+      type: 'short_answer',
+      question: 'Một lô hàng có $70\\%$ sản phẩm loại I và $30\\%$ sản phẩm loại II. Tỉ lệ sản phẩm lỗi ở loại I là $1\\%$ và loại II là $4\\%$. Tính xác suất lấy ngẫu nhiên $1$ sản phẩm bị lỗi.',
+      maxPoints: 0.5,
+      shortAnswerKey: '0.019',
+      rubric: [{ step: 'Bước 1', description: '$0.7 \\times 0.01 + 0.3 \\times 0.04 = 0.019$.', points: 0.5 }],
+    },
+    {
+      id: 'short_6',
+      type: 'short_answer',
+      question: 'Cho mẫu số liệu có độ lệch chuẩn bằng $2.5$. Phương sai của mẫu số liệu đó bằng bao nhiêu?',
+      maxPoints: 0.5,
+      shortAnswerKey: '6.25',
+      rubric: [{ step: 'Bước 1', description: '$s^2 = 2.5^2 = 6.25$.', points: 0.5 }],
+    },
+  ];
+
+  const probEssays: EssayQuestion[] = [
+    {
+      id: 'essay_prob_1',
+      type: 'essay',
+      question: 'Hai máy A và B cùng sản xuất một loại linh kiện. Máy A sản xuất $65\\%$ tổng sản lượng với tỉ lệ phế phẩm $2\\%$, máy B sản xuất $35\\%$ tổng sản lượng với tỉ lệ phế phẩm $4\\%$. Lấy ngẫu nhiên một linh kiện và thấy nó là phế phẩm. Tính xác suất để linh kiện đó do máy B sản xuất.',
+      maxPoints: 1.5,
+      shortAnswerKey: '0.52',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Xác suất phế phẩm toàn phần: $P(E) = 0.65 \\times 0.02 + 0.35 \\times 0.04 = 0.027$.', points: 0.5 },
+        { step: 'Bước 2 (1.0 điểm)', description: 'Theo công thức Bayes: $P(B|E) = \\dfrac{0.014}{0.027} = \\dfrac{14}{27} \\approx 0.52$.', points: 1.0 },
+      ],
+    },
+    {
+      id: 'essay_prob_2',
+      type: 'essay',
+      question: 'Một học sinh trả lời ngẫu nhiên $4$ câu hỏi trắc nghiệm khách quan, mỗi câu có $4$ phương án trong đó chỉ có $1$ phương án đúng. Tính xác suất để học sinh trả lời đúng ít nhất $1$ câu.',
+      maxPoints: 1.5,
+      shortAnswerKey: '0.68',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Xác suất trả lời sai cả $4$ câu là $(3/4)^4 = \\dfrac{81}{256}$.', points: 0.5 },
+        { step: 'Bước 2 (1.0 điểm)', description: 'Xác suất đúng ít nhất $1$ câu là $1 - \\dfrac{81}{256} = \\dfrac{175}{256} \\approx 0.68$.', points: 1.0 },
+      ],
+    },
+  ];
+
+  return {
+    id: `exam-${Date.now()}`,
+    title: examTitle,
+    examCode,
+    grade: '12',
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: cleanTopic,
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice,
+    trueFalseQuestions,
+    essays: part3Type === 'short_answer' ? probShort : probEssays,
+    part4: probEssays,
+  };
+}
+
+function buildGrade12MultiModuleExam(
+  allowedModules: MathModuleKey[],
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  fileName: string,
+  topic: string = ''
+): Exam {
+  const pools: Exam[] = [];
+  if (allowedModules.includes('functions')) pools.push(buildGrade12FunctionsExam(part3Type, textbook, suffix, fileName, topic));
+  if (allowedModules.includes('integrals')) pools.push(buildGrade12IntegralsExam(part3Type, textbook, suffix, fileName, topic));
+  if (allowedModules.includes('geometry_oxyz')) pools.push(buildGrade12OxyzExam(part3Type, textbook, suffix, fileName, topic));
+  if (allowedModules.includes('probability_stats')) pools.push(buildGrade12ProbabilityExam(part3Type, textbook, suffix, fileName, topic));
+
+  if (pools.length === 0) {
+    return buildGrade12Exam(part3Type, textbook, suffix, fileName, topic);
+  }
+  if (pools.length === 1) {
+    return pools[0];
+  }
+
+  // Round-robin interleave across only the allowed modules
+  const mc: MultipleChoiceQuestion[] = [];
+  const tf: TrueFalseQuestion[] = [];
+  const sa: EssayQuestion[] = [];
+  const p4: EssayQuestion[] = [];
+  const maxLen = Math.max(...pools.map((p) => p.multipleChoice.length));
+  for (let i = 0; i < maxLen; i++) {
+    for (const p of pools) {
+      if (p.multipleChoice[i]) mc.push({ ...p.multipleChoice[i], id: `mc_${mc.length + 1}` });
+    }
+  }
+  for (let i = 0; i < 4; i++) {
+    for (const p of pools) {
+      if (p.trueFalseQuestions[i]) tf.push({ ...p.trueFalseQuestions[i], id: `tf_${tf.length + 1}` });
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    for (const p of pools) {
+      if (p.essays[i]) sa.push({ ...p.essays[i], id: `${part3Type === 'short_answer' ? 'short' : 'essay'}_${sa.length + 1}` });
+      if (p.part4?.[i]) p4.push({ ...p.part4[i], id: `essay_p4_${p4.length + 1}` });
+    }
+  }
+
+  return {
+    id: `exam-${Date.now()}`,
+    title: topic ? `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${topic.toUpperCase()}` : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12`,
+    examCode: `TOAN12-${suffix}`,
+    grade: '12',
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: topic || pools.map((p) => p.topic).join(', '),
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice: mc.slice(0, 20),
+    trueFalseQuestions: tf.slice(0, 4),
+    essays: sa.slice(0, 6),
+    part4: p4.slice(0, 2),
+  };
+}
+
+/**
+ * Enforces topic purity on any AI-generated or digitized exam:
+ * Filters out any question leaking a forbidden topic and backfills missing slots
+ * with topic-pure questions matching the requested structure.
+ */
+export function enforceExamTopicScope(
+  exam: Exam,
+  scopeInput: {
+    grade?: string;
+    topic?: string;
+    promptCustom?: string;
+    fileName?: string;
+    extractedText?: string;
+    detailedTopics?: string;
+    rawMatrixText?: string;
+  },
+  fallbackOptions?: {
+    textbook?: string;
+    part3Type?: 'short_answer' | 'essay';
+    partsStructure?: '1_part' | '2_parts' | '3_parts' | '4_parts' | 'auto';
+    matrix?: ExamMatrixData;
+  }
+): Exam {
+  const scope = analyzeTopicScope({
+    grade: scopeInput.grade || exam.grade,
+    topic: scopeInput.topic || exam.topic,
+    promptCustom: scopeInput.promptCustom,
+    fileName: scopeInput.fileName,
+    extractedText: scopeInput.extractedText,
+    detailedTopics: scopeInput.detailedTopics,
+    rawMatrixText: scopeInput.rawMatrixText,
+  });
+
+  if (!scope.isSingleOrRestrictedScope) {
+    return exam;
+  }
+
+  const origMc = Array.isArray(exam.multipleChoice) ? exam.multipleChoice : (Array.isArray(exam.part1) ? exam.part1 : []);
+  const origTf = Array.isArray(exam.trueFalseQuestions) ? exam.trueFalseQuestions : (Array.isArray(exam.part2) ? exam.part2 : []);
+  const origP3 = Array.isArray(exam.part3) && exam.part3.length > 0
+    ? exam.part3
+    : (Array.isArray(exam.essays) ? exam.essays.filter((e) => !Array.isArray(exam.part4) || !exam.part4.some((p4) => p4.id === e.id)) : []);
+  const origP4 = Array.isArray(exam.part4) ? exam.part4 : [];
+
+  const filteredMc = origMc.filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+  const filteredTf = origTf.filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+  const filteredP3 = origP3.filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+  const filteredP4 = origP4.filter((q) => scope.isQuestionAllowed(serializeQuestionForScope(q), q.visualType));
+
+  const hadLeak =
+    filteredMc.length < origMc.length ||
+    filteredTf.length < origTf.length ||
+    filteredP3.length < origP3.length ||
+    filteredP4.length < origP4.length;
+
+  const targetStructure = (fallbackOptions?.partsStructure || exam.partsStructure || '3_parts') as '1_part' | '2_parts' | '3_parts' | '4_parts' | 'auto';
+  const part3Type = fallbackOptions?.part3Type || exam.part3Type || 'short_answer';
+
+  if (!hadLeak) {
+    return {
+      ...exam,
+      topic: scope.allowedModules.length === 1 ? scope.allowedTopicLabel : (exam.topic || scope.allowedTopicLabel),
+    };
+  }
+
+  // Generate clean topic-pure pool to refill exactly the removed slots
+  const pureExam = buildStandardGdptExam({
+    grade: scope.grade,
+    subject: exam.subject || 'Toán học',
+    topic: scopeInput.topic || scope.allowedTopicLabel,
+    textbook: fallbackOptions?.textbook || exam.textbook,
+    part3Type,
+    partsStructure: targetStructure,
+    matrix: fallbackOptions?.matrix,
+    matrixFileName: scopeInput.fileName,
+    promptCustom: scopeInput.promptCustom,
+    extractedText: scopeInput.extractedText,
+  });
+
+  const refill = <T extends { id?: string }>(kept: T[], pool: T[], targetCount: number): T[] => {
+    const seenTexts = new Set(kept.map((item) => serializeQuestionForScope(item).slice(0, 80)));
+    const result = [...kept];
+    for (const candidate of pool) {
+      if (result.length >= targetCount) break;
+      const sig = serializeQuestionForScope(candidate).slice(0, 80);
+      if (!seenTexts.has(sig)) {
+        seenTexts.add(sig);
+        result.push(candidate);
+      }
+    }
+    return result.slice(0, targetCount);
+  };
+
+  const nextMc = refill(filteredMc, pureExam.multipleChoice || [], origMc.length).map((q, i) => ({ ...q, id: q.id || `mc_${i + 1}` }));
+  const nextTf = refill(filteredTf, pureExam.trueFalseQuestions || [], origTf.length).map((q, i) => ({ ...q, id: q.id || `tf_${i + 1}` }));
+  const pureP3 = pureExam.part3 && pureExam.part3.length > 0 ? pureExam.part3 : pureExam.essays || [];
+  const nextP3 = refill(filteredP3, pureP3, origP3.length).map((q, i) => ({ ...q, id: q.id || `sa_${i + 1}` }));
+  const pureP4 = pureExam.part4 && pureExam.part4.length > 0 ? pureExam.part4 : [];
+  const nextP4 = refill(filteredP4, pureP4, origP4.length).map((q, i) => ({ ...q, id: q.id || `essay_p4_${i + 1}` }));
+
+  return {
+    ...exam,
+    topic: scope.allowedTopicLabel,
+    multipleChoice: nextMc,
+    trueFalseQuestions: nextTf,
+    part1: nextMc,
+    part2: nextTf,
+    part3: nextP3,
+    part4: nextP4,
+    essays: [...nextP3, ...nextP4],
+  };
+}
+
 /**
  * Transforms an exam into a 1-part, 2-part, 3-part, or 4-part structure
  * adhering to teacher selections or the extracted matrix specification.
@@ -1340,7 +2378,8 @@ export function applyPartsStructure(
   exam: Exam,
   structure: '1_part' | '2_parts' | '3_parts' | '4_parts' | 'auto' = '3_parts',
   matrix?: ExamMatrixData,
-  _part3Type: 'short_answer' | 'essay' = 'short_answer'
+  _part3Type: 'short_answer' | 'essay' = 'short_answer',
+  scope?: TopicScopeAnalysis
 ): Exam {
   const numOr = (v: any, fb: number) =>
     v !== undefined && v !== null && !Number.isNaN(Number(v)) ? Number(v) : fb;
@@ -1464,6 +2503,8 @@ export function applyPartsStructure(
       ? exam.part4.map((q) => ({ ...q, maxPoints: p4PtEach }))
       : [];
 
+    const allowClassicGeoP4 = !scope?.isSingleOrRestrictedScope || scope.allowedModules.includes('geometry_space') || scope.allowedModules.includes('geometry_oxyz') || scope.allowedModules.includes('oxy_vectors');
+
     const defaultP4: EssayQuestion[] = [
       {
         id: 'essay_p4_1',
@@ -1481,22 +2522,38 @@ export function applyPartsStructure(
           { step: 'Bước 2', description: 'Giải và tìm giá trị tối ưu, kết luận đáp số.', points: Number((p4PtEach / 2).toFixed(2)) },
         ],
       },
-      {
-        id: 'essay_p4_2',
-        type: 'essay' as const,
-        question:
-          exam.grade === '11'
-            ? 'Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, tam giác $SAB$ đều và nằm trong mặt phẳng vuông góc với đáy. Gọi $H$ là trung điểm của $AB$. Chứng minh $SH \\perp (ABCD)$ và tính khoảng cách từ $H$ đến mặt phẳng $(SCD)$.'
-            : exam.grade === '10'
-            ? 'Trong mặt phẳng tọa độ $Oxy$, cho tam giác $ABC$ có $A(1; 3), B(-2; 1), C(4; -1)$. Tìm tọa độ trực tâm $H$ của tam giác $ABC$ và tính diện tích tam giác $ABC$.'
-            : 'Cho hình lăng trụ tam giác đều $ABC.A\'B\'C\'$ có cạnh đáy bằng $a$, khoảng cách từ $A$ đến mặt phẳng $(A\'BC)$ bằng $\\frac{a\\sqrt{3}}{4}$. Tính thể tích khối lăng trụ đã cho.',
-        maxPoints: p4PtEach,
-        shortAnswerKey: 'a*sqrt(3)/4',
-        rubric: [
-          { step: 'Bước 1', description: 'Dựng hình, xác định đường cao và khoảng cách.', points: Number((p4PtEach / 2).toFixed(2)) },
-          { step: 'Bước 2', description: 'Tính toán ra kết quả chính xác theo công thức.', points: Number((p4PtEach / 2).toFixed(2)) },
-        ],
-      },
+      ...(allowClassicGeoP4
+        ? [
+            {
+              id: 'essay_p4_2',
+              type: 'essay' as const,
+              question:
+                exam.grade === '11'
+                  ? 'Cho hình chóp $S.ABCD$ có đáy $ABCD$ là hình vuông cạnh $a$, tam giác $SAB$ đều và nằm trong mặt phẳng vuông góc với đáy. Gọi $H$ là trung điểm của $AB$. Chứng minh $SH \\perp (ABCD)$ và tính khoảng cách từ $H$ đến mặt phẳng $(SCD)$.'
+                  : exam.grade === '10'
+                  ? 'Trong mặt phẳng tọa độ $Oxy$, cho tam giác $ABC$ có $A(1; 3), B(-2; 1), C(4; -1)$. Tìm tọa độ trực tâm $H$ của tam giác $ABC$ và tính diện tích tam giác $ABC$.'
+                  : 'Cho hình lăng trụ tam giác đều $ABC.A\'B\'C\'$ có cạnh đáy bằng $a$, khoảng cách từ $A$ đến mặt phẳng $(A\'BC)$ bằng $\\frac{a\\sqrt{3}}{4}$. Tính thể tích khối lăng trụ đã cho.',
+              maxPoints: p4PtEach,
+              shortAnswerKey: 'a*sqrt(3)/4',
+              rubric: [
+                { step: 'Bước 1', description: 'Dựng hình, xác định đường cao và khoảng cách.', points: Number((p4PtEach / 2).toFixed(2)) },
+                { step: 'Bước 2', description: 'Tính toán ra kết quả chính xác theo công thức.', points: Number((p4PtEach / 2).toFixed(2)) },
+              ],
+            },
+          ]
+        : [
+            {
+              id: 'essay_p4_2',
+              type: 'essay' as const,
+              question: 'Cho hàm số $y = x^3 - 3x^2 + 2$. Khảo sát sự biến thiên và tìm tất cả các giá trị của tham số $m$ để phương trình $|x^3 - 3x^2 + 2| = m$ có đúng $6$ nghiệm thực phân biệt.',
+              maxPoints: p4PtEach,
+              shortAnswerKey: '0 < m < 2',
+              rubric: [
+                { step: 'Bước 1', description: 'Tìm cực trị và vẽ bảng biến thiên hàm số $y = x^3 - 3x^2 + 2$.', points: Number((p4PtEach / 2).toFixed(2)) },
+                { step: 'Bước 2', description: 'Suy ra đồ thị $|f(x)|$ và biện luận $0 < m < 2$.', points: Number((p4PtEach / 2).toFixed(2)) },
+              ],
+            },
+          ]),
     ];
     const essayQuestions = (prebuiltP4.length > 0 ? prebuiltP4 : defaultP4).slice(0, Math.max(0, p4Target));
 

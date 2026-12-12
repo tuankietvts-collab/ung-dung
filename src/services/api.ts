@@ -3,7 +3,7 @@ import mammoth from 'mammoth';
 import { Exam, EssayGradingResult, RubricStep, StudentSubmission, ExamMatrixData, GradingCalibrationFeedback, HomeworkGradingResult, HomeworkAttachment } from '../types/exam';
 import { generateExamByPrompt, generateExamByMatrix, recreateExamWithVariations } from './examGenerator';
 import { safeParseGeminiResponse } from './safeJsonParser';
-import { buildStandardGdptExam } from './standardExamFallback';
+import { buildStandardGdptExam, enforceExamTopicScope } from './standardExamFallback';
 import { detectGradeFromFileName, detectTopicFromContent } from './fileUploadService';
 
 import { parseExamFromDocumentText } from './examFileDigitizer';
@@ -140,15 +140,29 @@ export async function digitizeDocumentApi(payload: {
     if (response.ok && !isNotFoundOrHtml) {
       const data = safeParseGeminiResponse(rawText);
       if (data.exam && (data.exam.multipleChoice?.length > 0 || data.exam.trueFalseQuestions?.length > 0 || data.exam.essays?.length > 0)) {
+        const effGrade = (payload.targetGrade || detectGradeFromFileName(payload.fileName, payload.extractedText || '')) as '10' | '11' | '12';
+        const scopedExam = enforceExamTopicScope(
+          data.exam,
+          {
+            grade: effGrade,
+            topic: detectTopicFromContent(payload.fileName, payload.extractedText || '', effGrade),
+            fileName: payload.fileName,
+            extractedText: payload.extractedText,
+          },
+          {
+            part3Type: data.exam.part3Type || 'short_answer',
+            partsStructure: data.exam.partsStructure || '3_parts',
+          }
+        );
         return {
-          quizData: data.quizData || (data.exam.multipleChoice || []).map((mc: any, idx: number) => ({
+          quizData: (scopedExam.multipleChoice || []).map((mc: any, idx: number) => ({
             id: idx + 1,
             question: mc.question,
             options: mc.options,
             correctAnswer: mc.correctAnswer,
             explanation: mc.explanation || '',
           })),
-          exam: data.exam,
+          exam: scopedExam,
         };
       }
     }
@@ -239,11 +253,27 @@ export async function generateExamApi(params: GenerateExamParams): Promise<Exam>
   }
 
   const data = safeParseGeminiResponse(rawText);
-  return {
-    ...data.exam,
-    id: `exam-${Date.now()}`,
-    createdAt: new Date().toISOString().split('T')[0],
-  };
+  return enforceExamTopicScope(
+    {
+      ...data.exam,
+      id: `exam-${Date.now()}`,
+      createdAt: new Date().toISOString().split('T')[0],
+    },
+    {
+      grade: params.grade,
+      topic: params.topic,
+      promptCustom: params.promptCustom,
+      fileName: params.matrixFileName || params.examFileName,
+      extractedText: params.extractedText,
+      detailedTopics: params.matrix?.detailedTopics,
+      rawMatrixText: params.matrix?.rawMatrixText,
+    },
+    {
+      textbook: params.textbook,
+      part3Type: params.part3Type,
+      matrix: params.matrix,
+    }
+  );
 }
 
 export { generateExamByPrompt, generateExamByMatrix, recreateExamWithVariations };

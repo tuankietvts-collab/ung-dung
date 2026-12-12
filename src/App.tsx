@@ -114,7 +114,9 @@ import {
   getStoredPracticeResources,
   savePracticeResourceToFirestore,
   deletePracticeResourceFromFirestore,
-  subscribePracticeResourcesFromFirestore
+  subscribePracticeResourcesFromFirestore,
+  findMatchingStudentInRoster,
+  isPlaceholderStudentName
 } from './services/firebase';
 import { isInvalidStudentName } from './services/studentRosterParser';
 import { ExamSession, groupExamsIntoSessions } from './services/examSessionService';
@@ -427,6 +429,31 @@ export default function App() {
       unsubPracticeResources();
     };
   }, []);
+
+  // Reconcile logged-in student full name with authoritative studentRoster (replaces cached placeholder like "12A2 - Thí sinh 01")
+  useEffect(() => {
+    if (!currentUser || currentUser.role !== 'student' || studentRoster.length === 0) return;
+    const matched = findMatchingStudentInRoster(studentRoster, {
+      className: currentUser.className,
+      sbd: currentUser.sbd,
+      username: currentUser.username,
+      inputAccount: currentUser.sbd || currentUser.username,
+    });
+    if (matched && !isPlaceholderStudentName(matched.fullName)) {
+      const nextFullName = matched.fullName.trim();
+      const currentNameTrim = (currentUser.fullName || '').trim();
+      if (isPlaceholderStudentName(currentNameTrim) || currentNameTrim !== nextFullName) {
+        const updatedUser: AppUser = {
+          ...currentUser,
+          fullName: nextFullName,
+          sbd: currentUser.sbd || matched.sbd,
+          className: currentUser.className || matched.className,
+        };
+        setCurrentUser(updatedUser);
+        setStoredUser(updatedUser);
+      }
+    }
+  }, [currentUser, studentRoster]);
 
   // Sync current user state
   const handleAuthSuccess = (user: AppUser) => {

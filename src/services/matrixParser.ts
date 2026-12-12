@@ -1,6 +1,7 @@
 import { ExamMatrixData } from '../types/exam';
 import { detectGradeFromFileName, detectTopicFromContent, getDefaultTopicForGrade, prepareMatrixUploadPayload } from './fileUploadService';
 import { safeParseGeminiResponse } from './safeJsonParser';
+import { analyzeTopicScope } from './topicScope';
 
 /**
  * Creates a default standard GDPT 2018 matrix tailored to the specific grade (10, 11, or 12).
@@ -110,12 +111,22 @@ export async function parseMatrixDocument(
       matrix.rawMatrixText = rawText;
     }
 
-    // If server returned a generic/filename-only topic while we detected a specific topic (e.g. Oxyz), keep specific topic
+    // If server returned a generic/filename-only/broad topic while uploaded document focuses on specific module(s), enforce exact scope
+    const scope = analyzeTopicScope({
+      grade: finalGrade,
+      topic: matrix.topic,
+      fileName,
+      extractedText: rawText,
+      detailedTopics: matrix.detailedTopics,
+      rawMatrixText: matrix.rawMatrixText,
+    });
     const isGenericTopic =
       !matrix.topic ||
       matrix.topic.startsWith('Ma trận đề thi môn Toán') ||
       matrix.topic.startsWith('Ma trận bóc tách từ file');
-    if (isGenericTopic) {
+    if (scope.isSingleOrRestrictedScope && scope.allowedModules.length > 0) {
+      matrix.topic = scope.allowedTopicLabel;
+    } else if (isGenericTopic) {
       matrix.topic = detectTopicFromContent(fileName, rawText, finalGrade);
     }
 
