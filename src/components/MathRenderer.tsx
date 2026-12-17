@@ -972,7 +972,7 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
   return (
     <span
       className={`math-renderer-root text-base sm:text-lg leading-relaxed text-slate-900 ${
-        block ? 'block my-2 overflow-x-auto text-center' : 'inline'
+        block ? 'block my-2 overflow-x-auto overflow-y-hidden py-1 text-center' : 'inline'
       } ${className}`}
     >
       {parts.map((part, index) => {
@@ -995,7 +995,7 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
             return <LatexArrayTable key={index} arrayCode={inner} />;
           }
           return (
-            <span key={index} className="block my-2.5 text-center overflow-x-auto">
+            <span key={index} className="block my-2.5 text-center overflow-x-auto overflow-y-hidden py-1">
               <SafeBlockMath math={inner} />
             </span>
           );
@@ -1017,7 +1017,7 @@ export const MathRenderer: React.FC<MathRendererProps> = ({
         // Raw environment like \begin{matrix}...\end{matrix} or \begin{cases}...\end{cases}
         if (/^\\*begin\{/i.test(part) && /\\*end\{/i.test(part)) {
           return (
-            <span key={index} className="block my-2 text-center overflow-x-auto">
+            <span key={index} className="block my-2 text-center overflow-x-auto overflow-y-hidden py-1">
               <SafeBlockMath math={part.trim()} />
             </span>
           );

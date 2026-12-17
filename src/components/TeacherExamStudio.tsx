@@ -204,9 +204,9 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
     setError(null);
     setIsParsingMatrix(true);
 
-    const detected = detectGradeFromFileName(file.name);
-    if (detected) {
-      setGrade(detected);
+    const hasExplicitNameGrade = /(^|[^0-9])1[012]([^0-9]|$)|toan1[012]|lop1[012]/i.test(file.name);
+    if (hasExplicitNameGrade) {
+      setGrade(detectGradeFromFileName(file.name));
     }
 
     try {
@@ -226,14 +226,26 @@ export const TeacherExamStudio: React.FC<TeacherExamStudioProps> = ({
       if (parsed) {
         if (payload.extractedText && !parsed.rawMatrixText) {
           parsed.rawMatrixText = payload.extractedText;
+        } else if (!parsed.rawMatrixText && (parsed.detailedTopics || parsed.rawSummary)) {
+          parsed.rawMatrixText = [parsed.detailedTopics, parsed.rawSummary].filter(Boolean).join('\n');
         }
+        const safeGrade: '10' | '11' | '12' =
+          parsed.grade === '10' || parsed.grade === '11' || parsed.grade === '12'
+            ? parsed.grade
+            : payload.detectedGrade;
         const resolvedTopic =
           parsed.topic && !parsed.topic.startsWith('Ma trận ')
             ? parsed.topic
-            : payload.detectedTopic;
+            : detectTopicFromContent(
+                payload.fileName,
+                `${payload.extractedText || ''} ${parsed.detailedTopics || ''} ${parsed.rawSummary || ''}`,
+                safeGrade
+              ) || payload.detectedTopic;
         parsed.topic = resolvedTopic;
         setParsedMatrix(parsed);
-        if (parsed.grade) setGrade(parsed.grade);
+        if (parsed.grade === '10' || parsed.grade === '11' || parsed.grade === '12') {
+          setGrade(parsed.grade);
+        }
         if (resolvedTopic) setTopic(resolvedTopic);
         if (parsed.part3Type) setPart3Choice(parsed.part3Type);
       }
@@ -1921,7 +1933,7 @@ Câu 1. Cho hình chóp tứ giác đều $S.ABCD$ có cạnh đáy bằng $4$, 
                                     >
                                       {letter}
                                     </span>
-                                    <div className="flex-1 text-slate-800 leading-relaxed break-words overflow-x-auto">
+                                    <div className="flex-1 text-slate-800 leading-relaxed break-words overflow-x-auto overflow-y-hidden py-0.5">
                                       <MathRenderer content={opt.replace(/^[A-D]\.\s*/, '')} />
                                     </div>
                                   </div>

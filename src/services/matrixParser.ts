@@ -109,6 +109,8 @@ export async function parseMatrixDocument(
 
     if (rawText && !matrix.rawMatrixText) {
       matrix.rawMatrixText = rawText;
+    } else if (!matrix.rawMatrixText && (matrix.detailedTopics || matrix.rawSummary)) {
+      matrix.rawMatrixText = [matrix.detailedTopics, matrix.rawSummary].filter(Boolean).join('\n');
     }
 
     // If server returned a generic/filename-only/broad topic while uploaded document focuses on specific module(s), enforce exact scope
@@ -122,12 +124,16 @@ export async function parseMatrixDocument(
     });
     const isGenericTopic =
       !matrix.topic ||
-      matrix.topic.startsWith('Ma trận đề thi môn Toán') ||
-      matrix.topic.startsWith('Ma trận bóc tách từ file');
+      matrix.topic.startsWith('Ma trận đề thi') ||
+      matrix.topic.startsWith('Ma trận bóc tách');
     if (scope.isSingleOrRestrictedScope && scope.allowedModules.length > 0) {
       matrix.topic = scope.allowedTopicLabel;
     } else if (isGenericTopic) {
-      matrix.topic = detectTopicFromContent(fileName, rawText, finalGrade);
+      matrix.topic = detectTopicFromContent(
+        fileName,
+        `${rawText} ${matrix.detailedTopics || ''} ${matrix.rawSummary || ''}`,
+        finalGrade
+      );
     }
 
     // Strict validation: only wipe genuinely leaked Grade 12-only terms when grade is 10/11

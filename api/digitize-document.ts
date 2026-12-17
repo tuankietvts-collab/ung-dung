@@ -17,24 +17,51 @@ function buildDigitizeScope(fileName: string, extractedText: string, grade: stri
   const allowed = new Set<string>();
   const isQuad = /hàm số bậc hai|parabol/.test(combined);
   const isTrig = /hàm số lượng giác|phương trình lượng giác|lượng giác/.test(combined);
+  const isExpLog = /hàm số mũ|hàm số logarit|phương trình mũ|phương trình logarit|bất phương trình mũ|bất phương trình logarit|mũ và logarit|mũ & logarit|lũy thừa/.test(combined);
   if (
-    /khảo sát hàm số|ứng dụng đạo hàm|tính đơn điệu|đồng biến|nghịch biến|cực trị|cực đại|cực tiểu|tiệm cận|bảng biến thiên|gtln|gtnn/.test(combined) ||
-    (grade === '12' && /hàm số|đạo hàm/.test(combined) && !isQuad && !isTrig)
+    grade !== '10' &&
+    (/khảo sát hàm số|ứng dụng đạo hàm|tính đơn điệu|đồng biến|nghịch biến|cực trị|cực đại|cực tiểu|tiệm cận|bảng biến thiên|gtln|gtnn/.test(combined) ||
+      (grade === '12' && /hàm số|đạo hàm/.test(combined) && !isQuad && !isTrig && !isExpLog))
   ) {
     allowed.add('functions');
   }
   if (/nguyên hàm|tích phân|diện tích hình phẳng|thể tích khối tròn xoay/.test(combined)) allowed.add('integrals');
-  if (/oxyz|tọa độ trong không gian|tọa độ không gian|mặt cầu|tích có hướng/.test(combined)) allowed.add('geometry_oxyz');
-  if (/hình chóp|lăng trụ|tứ diện|quan hệ song song|quan hệ vuông góc/.test(combined)) allowed.add('geometry_space');
-  if (/xác suất|biến cố|bayes|mẫu số liệu|tứ phân vị|phương sai|độ lệch chuẩn|thống kê/.test(combined)) allowed.add('probability_stats');
+  if (/oxyz|tọa độ trong không gian|tọa độ không gian|hình học oxyz|mặt cầu|tích có hướng|vectơ pháp tuyến|vectơ chỉ phương|phương trình mặt phẳng|phương trình đường thẳng/.test(combined)) allowed.add('geometry_oxyz');
+  if (/hình chóp|lăng trụ|tứ diện|quan hệ song song|quan hệ vuông góc/.test(combined) || (grade === '11' && /hình học không gian|hình không gian/.test(combined))) allowed.add('geometry_space');
+  if (/mẫu số liệu|tần số ghép nhóm|tứ phân vị|phương sai|độ lệch chuẩn|khoảng biến thiên|khoảng tứ phân vị|số trung bình|trung vị|nhóm chứa mốt|thống kê/.test(combined)) allowed.add('statistics');
+  if (/xác suất|biến cố|bayes|xác suất toàn phần|xác suất có điều kiện|tổ hợp|chỉnh hợp|hoán vị|nhị thức newton/.test(combined)) allowed.add('probability');
+  if (isTrig) allowed.add('trig');
+  if (/cấp số|dãy số/.test(combined)) allowed.add('sequences');
+  if (/giới hạn|liên tục/.test(combined)) allowed.add('limits');
+  if (isExpLog) allowed.add('exp_log');
+  if (grade === '10') {
+    if (/mệnh đề|tập hợp|bất phương trình bậc nhất/.test(combined)) allowed.add('sets_logic');
+    if (isQuad || /tam thức bậc hai|bất phương trình bậc hai/.test(combined)) allowed.add('quad_functions');
+    if (/vectơ|vector|hệ thức lượng|\boxy\b|tọa độ trong mặt phẳng|đường tròn trong mặt phẳng/.test(combined)) allowed.add('oxy_vectors');
+  }
 
-  const isRestricted = allowed.size > 0 && allowed.size <= 3;
+  const coreModules =
+    grade === '12'
+      ? ['functions', 'integrals', 'geometry_oxyz', 'statistics', 'probability']
+      : grade === '11'
+      ? ['trig', 'sequences', 'limits', 'exp_log', 'geometry_space', 'statistics', 'probability']
+      : ['sets_logic', 'quad_functions', 'oxy_vectors', 'statistics', 'probability'];
+
+  const isRestricted = allowed.size > 0 && coreModules.some((m) => !allowed.has(m));
   const labels: Record<string, string> = {
     functions: 'Hàm số & Ứng dụng đạo hàm',
     integrals: 'Nguyên hàm & Tích phân',
     geometry_oxyz: 'Hình học không gian Oxyz',
     geometry_space: 'Hình học không gian cổ điển',
-    probability_stats: 'Xác suất & Thống kê',
+    statistics: 'Thống kê & Mẫu số liệu ghép nhóm',
+    probability: 'Xác suất & Tổ hợp',
+    trig: 'Hàm số & Phương trình lượng giác',
+    sequences: 'Dãy số, Cấp số cộng & Cấp số nhân',
+    limits: 'Giới hạn & Hàm số liên tục',
+    exp_log: 'Hàm số Mũ & Logarit',
+    sets_logic: 'Mệnh đề, Tập hợp & Bất phương trình',
+    quad_functions: 'Hàm số bậc hai, Parabol & Tam thức bậc hai',
+    oxy_vectors: 'Hệ thức lượng, Vectơ & Tọa độ Oxy',
   };
   const allowedLabel = Array.from(allowed).map((k) => labels[k] || k).join('; ');
 
@@ -43,12 +70,17 @@ function buildDigitizeScope(fileName: string, extractedText: string, grade: stri
     const v = (visualType || '').toLowerCase();
     if (v === 'geometry_oxyz' && !allowed.has('geometry_oxyz')) return false;
     if (v === 'geometry_pyramid' && !allowed.has('geometry_space')) return false;
-    if (v === 'statistics_table' && !allowed.has('probability_stats')) return false;
+    if (v === 'statistics_table' && !allowed.has('statistics')) return false;
+    if (['variation_table_cubic', 'variation_table_rational', 'variation_table_quartic', 'plot_cubic', 'plot_rational', 'plot_quartic', 'sign_table'].includes(v) && !allowed.has('functions')) {
+      return false;
+    }
     const t = (text || '').toLowerCase();
     if (!allowed.has('integrals') && /nguyên hàm|tích phân|\\int(?:_|\\limits|\s|\()|diện tích hình phẳng|thể tích khối tròn xoay/.test(t)) return false;
     if (!allowed.has('geometry_oxyz') && /oxyz|không gian với hệ tọa độ|vectơ pháp tuyến|vectơ chỉ phương|phương trình mặt cầu/.test(t)) return false;
     if (!allowed.has('geometry_space') && /hình chóp|khối chóp|hình lăng trụ|khối lăng trụ|tứ diện đều/.test(t)) return false;
-    if (!allowed.has('probability_stats') && /xác suất|biến cố|công thức bayes|mẫu số liệu|tần số ghép nhóm|tứ phân vị|phương sai|độ lệch chuẩn/.test(t)) return false;
+    if (!allowed.has('statistics') && /mẫu số liệu|tần số ghép nhóm|bảng tần số|tứ phân vị|khoảng biến thiên|khoảng tứ phân vị|phương sai|độ lệch chuẩn|nhóm chứa mốt/.test(t)) return false;
+    if (!allowed.has('probability') && /xác suất|biến cố|công thức bayes|xác suất toàn phần|xác suất có điều kiện|con xúc xắc|tung đồng xu|viên bi|xạ thủ/.test(t)) return false;
+    if (!allowed.has('functions') && /tiệm cận đứng|tiệm cận ngang|tiệm cận xiên|bảng biến thiên|điểm cực trị|đồng biến trên khoảng|nghịch biến trên khoảng/.test(t)) return false;
     return true;
   };
 
@@ -96,17 +128,15 @@ export default async function handler(req: any, res: any) {
     const promptInstruction = `Bạn là chuyên gia số hóa đề thi môn Toán cấp 3 theo chuẩn GDPT 2018 của Bộ Giáo dục & Đào tạo Việt Nam.
 Nhiệm vụ TỐI QUAN TRỌNG: Đọc kỹ toàn bộ tài liệu đính kèm từ file "${fileName}" và xử lý CHÍNH XÁC theo loại tài liệu:
 - TRƯỜNG HỢP A (Nếu tài liệu là ĐỀ THI CÓ SẴN các câu hỏi trắc nghiệm A, B, C, D / Đúng-Sai / Trả lời ngắn): Trích xuất CHÍNH XÁC 100% các câu hỏi trong đề gốc này.
-- TRƯỜNG HỢP B (Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP, CHUYÊN ĐỀ KIẾN THỨC, HOẶC DANH SÁCH DẠNG BÀI TẬP — ví dụ: Đề cương Hàm số hoặc Đề cương Hình học Oxyz): KHÔNG được trả về rỗng và TUYỆT ĐỐI KHÔNG tự sinh đề mặc định của chuyên đề khác! Hãy SOẠN NGAY một bộ đề thi chuẩn GDPT 2018 (12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn chỉ điền 1 con số) BÁM SÁT 100% ĐÚNG CHỦ ĐỀ VÀ CÁC DẠNG BÀI TRONG ĐỀ CƯƠNG ĐÓ.
+- TRƯỜNG HỢP B (Nếu tài liệu là ĐỀ CƯƠNG ÔN TẬP, CHUYÊN ĐỀ KIẾN THỨC, HOẶC DANH SÁCH DẠNG BÀI TẬP — ví dụ: Đề cương Hàm số, Đề cương Thống kê, hoặc Đề cương Hình học Oxyz): KHÔNG được trả về rỗng và TUYỆT ĐỐI KHÔNG tự sinh đề mặc định của chuyên đề khác! Hãy SOẠN NGAY một bộ đề thi chuẩn GDPT 2018 (12 câu TN 4 lựa chọn, 4 câu Đúng/Sai, 6 câu Trả lời ngắn chỉ điền 1 con số) BÁM SÁT 100% ĐÚNG CHỦ ĐỀ VÀ CÁC DẠNG BÀI TRONG ĐỀ CƯƠNG ĐÓ.
 ${scope.directive}
 
-CẤU TRÚC ĐỀ THI GDPT 2018:
-1. Phần I: Câu hỏi trắc nghiệm nhiều lựa chọn (4 phương án A, B, C, D).
-   - "question": Nội dung câu hỏi (KHÔNG ghi tiền tố 'Câu 1:', 'Câu 2:'). Bọc mọi công thức Toán trong dấu $...$ LaTeX chuẩn.
-   - "options": Mảng 4 phương án dạng ["A. ...", "B. ...", "C. ...", "D. ..."].
-   - "correctAnswer": 'A' | 'B' | 'C' | 'D'.
-   - "explanation": Lời giải chi tiết.
-2. Phần II: Câu hỏi trắc nghiệm Đúng / Sai (prompt + 4 items a, b, c, d).
-3. Phần III: Câu hỏi trả lời ngắn (shortAnswerKey là 1 con số duy nhất) hoặc Tự luận.
+CẤU TRÚC & ĐỊNH DẠNG ĐỀ THI GDPT 2018:
+1. Công thức Toán: Bọc mọi công thức trong dấu $...$ LaTeX chuẩn, phân số phải viết $\\dfrac{a}{b}$ (không viết gạch chéo n/4 hay (a+b)/2).
+2. Bảng thống kê: Nếu câu hỏi dùng bảng số liệu ghép nhóm, tự viết bảng Markdown 2 cột (Nhóm | Tần số) với các bộ số liệu KHÁC NHAU cho mỗi câu (KHÔNG lặp lại 1 bảng duy nhất cho nhiều câu). TUYỆT ĐỐI KHÔNG gắn visualType: "statistics_table" cho các câu hỏi lý thuyết hoặc hỏi công thức.
+3. Phần I (multipleChoice): Câu hỏi trắc nghiệm 4 phương án A, B, C, D (KHÔNG ghi 'Câu 1:', 'Câu 2:').
+4. Phần II (trueFalseQuestions): Câu hỏi Đúng / Sai (prompt + 4 items a, b, c, d).
+5. Phần III (essays): Câu hỏi trả lời ngắn (shortAnswerKey là 1 con số duy nhất) hoặc Tự luận.
 
 BẮT BUỘC TRẢ VỀ DUY NHẤT 1 CHUỖI JSON HỢP LỆ VỚI SCHEMA:
 {
@@ -151,13 +181,18 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT 1 CHUỖI JSON HỢP LỆ VỚI SCHEMA:
   ]
 }`;
 
-    let contents: any = promptInstruction;
+    const lowerFile = fileName.toLowerCase();
+    const isPdfOrImage = Boolean(
+      fileBase64 && (lowerFile.endsWith('.pdf') || lowerFile.endsWith('.png') || lowerFile.endsWith('.jpg') || lowerFile.endsWith('.jpeg') || mimeType.includes('pdf') || mimeType.startsWith('image/'))
+    );
+    const fullTextPrompt = extractedText && extractedText.trim().length > 0
+      ? `DƯỚI ĐÂY LÀ VĂN BẢN TRÍCH XUẤT TỪ FILE "${fileName}":\n\n${extractedText.slice(0, 24000)}\n\n${promptInstruction}`
+      : promptInstruction;
 
-    if (extractedText && extractedText.trim().length > 0) {
-      contents = `DƯỚI ĐÂY LÀ VĂN BẢN TRÍCH XUẤT TỪ FILE "${fileName}":\n\n${extractedText}\n\n${promptInstruction}`;
-    } else if (fileBase64) {
+    let contents: any = fullTextPrompt;
+    if (isPdfOrImage) {
       const cleanB64 = fileBase64.replace(/^data:.*?;base64,/, '');
-      const effMime = mimeType || (fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg');
+      const effMime = lowerFile.endsWith('.pdf') || mimeType.includes('pdf') ? 'application/pdf' : (mimeType || 'image/jpeg');
       contents = [
         {
           inlineData: {
@@ -165,7 +200,7 @@ BẮT BUỘC TRẢ VỀ DUY NHẤT 1 CHUỖI JSON HỢP LỆ VỚI SCHEMA:
             mimeType: effMime,
           },
         },
-        { text: promptInstruction },
+        { text: fullTextPrompt },
       ];
     }
 

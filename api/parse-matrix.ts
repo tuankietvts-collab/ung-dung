@@ -5,6 +5,10 @@ import * as XLSX from 'xlsx';
 function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrade?: string) {
   const lowerName = fileName.toLowerCase();
   const combined = `${fileName} ${text}`.toLowerCase();
+  const hasExplicitGradeCue =
+    /(^|[^0-9])1[012]([^0-9]|$)/.test(lowerName) ||
+    /lớp\s*1[012]|toán\s*1[012]|toan\s*1[012]|khối\s*1[012]|khoi\s*1[012]/.test(combined);
+
   let grade: '10' | '11' | '12' =
     inputGrade === '10' || inputGrade === '11' || inputGrade === '12' ? inputGrade : '11';
 
@@ -25,6 +29,15 @@ function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrad
     grade = '12';
   }
 
+  const hasStats =
+    /mẫu số liệu|tần số ghép nhóm|tứ phân vị|phương sai|độ lệch chuẩn|khoảng biến thiên|khoảng tứ phân vị|số trung bình|trung vị|nhóm chứa mốt|thống kê/.test(
+      combined
+    );
+  const hasProb =
+    /xác suất|biến cố|bayes|xác suất toàn phần|xác suất có điều kiện|tổ hợp|chỉnh hợp|hoán vị|nhị thức newton/.test(
+      combined
+    );
+
   let topic = '';
   if (grade === '12') {
     const t: string[] = [];
@@ -36,12 +49,11 @@ function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrad
     if (/nguyên hàm|tích phân|diện tích hình phẳng|thể tích khối tròn xoay/.test(combined)) {
       t.push('Nguyên Hàm & Tích Phân');
     }
-    if (/oxyz|tọa độ trong không gian|tọa độ không gian|mặt cầu|tích có hướng/.test(combined)) {
+    if (/oxyz|tọa độ trong không gian|tọa độ không gian|mặt cầu|tích có hướng|vectơ pháp tuyến|phương trình mặt phẳng|phương trình đường thẳng/.test(combined)) {
       t.push('Hình Học Không Gian Oxyz');
     }
-    if (/xác suất|bayes|mẫu số liệu|tứ phân vị|phương sai|độ lệch chuẩn|thống kê/.test(combined)) {
-      t.push('Xác Suất & Thống Kê');
-    }
+    if (hasStats) t.push('Thống Kê & Mẫu Số Liệu Ghép Nhóm');
+    if (hasProb) t.push('Xác Suất Có Điều Kiện & Công Thức Bayes');
     topic = t.length > 0 ? t.join('; ') : 'Khảo Sát Hàm Số, Nguyên Hàm - Tích Phân & Tọa Độ Oxyz';
   } else if (grade === '11') {
     const t: string[] = [];
@@ -49,7 +61,8 @@ function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrad
     if (/cấp số|dãy số/.test(combined)) t.push('Dãy Số, Cấp Số Cộng & Cấp Số Nhân');
     if (/giới hạn|liên tục/.test(combined)) t.push('Giới Hạn & Hàm Số Liên Tục');
     if (/mũ|logarit|lũy thừa/.test(combined)) t.push('Hàm Số Mũ & Logarit');
-    if (/xác suất|thống kê|mẫu số liệu/.test(combined)) t.push('Thống Kê & Xác Suất');
+    if (hasStats) t.push('Thống Kê & Mẫu Số Liệu Ghép Nhóm');
+    if (hasProb) t.push('Xác Suất');
     if (/song song|vuông góc|hình chóp|hình học|không gian/.test(combined)) t.push('Hình Học Không Gian');
     topic = t.length > 0 ? t.join('; ') : 'Hàm số lượng giác, Cấp số cộng/nhân, Giới hạn & Quan hệ song song';
   } else {
@@ -57,18 +70,24 @@ function detectGradeAndTopic(fileName: string = '', text: string = '', inputGrad
     if (/mệnh đề|tập hợp|bất phương trình bậc nhất/.test(combined)) t.push('Mệnh Đề, Tập Hợp & Hệ BPT');
     if (/hàm số bậc hai|parabol|tam thức bậc hai|hàm số/.test(combined)) t.push('Hàm Số Bậc Hai & Tam Thức Bậc Hai');
     if (/vectơ|vector|hệ thức lượng|oxy/.test(combined)) t.push('Hệ Thức Lượng & Tọa Độ Oxy');
-    if (/xác suất|tổ hợp|thống kê/.test(combined)) t.push('Đại Số Tổ Hợp & Xác Suất');
+    if (hasStats) t.push('Thống Kê');
+    if (hasProb || /tổ hợp/.test(combined)) t.push('Đại Số Tổ Hợp & Xác Suất');
     topic = t.length > 0 ? t.join('; ') : 'Mệnh đề - Tập hợp, Bất phương trình, Hàm số bậc 2 & Vectơ';
   }
 
-  return { grade, topic };
+  return { grade, topic, hasExplicitGradeCue };
 }
 
 function parseSafeJson(raw: string): any {
   const cleaned = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
   const match = cleaned.match(/\{[\s\S]*\}/);
   const candidate = match ? match[0] : cleaned;
-  return JSON.parse(candidate);
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    const repaired = candidate.replace(/\\(?![\\"\/bfnrtu])/g, '\\\\');
+    return JSON.parse(repaired);
+  }
 }
 
 export default async function handler(req: any, res: any) {
@@ -104,10 +123,14 @@ export default async function handler(req: any, res: any) {
       }
     }
 
-    const { grade, topic: detectedTopic } = detectGradeAndTopic(fileName, extractedText, inputGrade);
+    const { grade, topic: detectedTopic, hasExplicitGradeCue } = detectGradeAndTopic(fileName, extractedText, inputGrade);
 
     const apiKey = process.env.GEMINI_API_KEY;
-    if (apiKey && (extractedText.trim().length > 10 || (fileBase64 && (lowerName.endsWith('.pdf') || mimeType.includes('pdf') || mimeType.startsWith('image/'))))) {
+    const isPdfOrImage = Boolean(
+      fileBase64 && (lowerName.endsWith('.pdf') || lowerName.endsWith('.png') || lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg') || mimeType.includes('pdf') || mimeType.startsWith('image/'))
+    );
+
+    if (apiKey && (extractedText.trim().length > 10 || isPdfOrImage)) {
       try {
         const ai = new GoogleGenAI({
           apiKey,
@@ -115,13 +138,14 @@ export default async function handler(req: any, res: any) {
         });
 
         const prompt = `Đọc kỹ toàn bộ nội dung file "${fileName}" (có thể là Ma trận đề thi HOẶC Đề cương ôn tập chuyên đề Toán THPT) và trích xuất JSON chuẩn xác:
-- Xác định đúng khối lớp ("10", "11", hoặc "12"). Gợi ý: "${grade}".
-- Xác định ĐÚNG CHÍNH XÁC chủ đề thực tế trong file vào "topic" (Ví dụ nếu là đề cương Oxyz thì ghi rõ "Hình Học Không Gian Oxyz", KHÔNG tự thêm các chủ đề khác không có trong file!).
+- Xác định đúng khối lớp ("10", "11", hoặc "12") từ nội dung thực tế trong tài liệu.${hasExplicitGradeCue ? ` Gợi ý từ tiêu đề/file: "${grade}".` : ''}
+- Xác định ĐÚNG CHÍNH XÁC chủ đề thực tế trong file vào "topic" (Ví dụ nếu là đề cương chỉ có Thống kê ghép nhóm thì ghi rõ "Thống Kê & Mẫu Số Liệu Ghép Nhóm", nếu chỉ có Oxyz thì ghi "Hình Học Không Gian Oxyz", KHÔNG tự gộp thêm chủ đề khác không có trong file!).
+- Trích xuất NGUYÊN VĂN các chương, bài học, dạng toán, yêu cầu cần đạt và số câu từng mức độ NB/TH/VD/VDC trong file vào "detailedTopics".
 - Đếm đúng số phần (1_part, 2_parts, 3_parts, hoặc 4_parts) và số câu từng phần nếu file có ma trận (nếu file là đề cương không ghi bảng ma trận thì dùng 12 câu TN, 4 câu Đúng/Sai, 6 câu Trả lời ngắn).
 Trả về DUY NHẤT 1 JSON:
 {
-  "topic": "${detectedTopic}",
-  "grade": "${grade}",
+  "topic": "<chủ đề chính xác đọc từ tài liệu>",
+  "grade": "${hasExplicitGradeCue ? grade : '12'}",
   "textbook": "Kết Nối Tri Thức Với Cuộc Sống",
   "durationMinutes": 45,
   "totalPoints": 10,
@@ -132,21 +156,25 @@ Trả về DUY NHẤT 1 JSON:
   "part2": { "title": "Phần II: TN Đúng / Sai", "nhanBiet": 2, "thongHieu": 1, "vanDung": 1, "vanDungCao": 0, "totalQuestions": 4, "points": 4.0 },
   "part3": { "title": "Phần III: Trả lời ngắn / Tự luận", "nhanBiet": 0, "thongHieu": 2, "vanDung": 4, "vanDungCao": 0, "totalQuestions": 6, "points": 3.0 },
   "part4": { "title": "Phần IV: Tự luận", "nhanBiet": 0, "thongHieu": 0, "vanDung": 0, "vanDungCao": 0, "totalQuestions": 0, "points": 0 },
-  "detailedTopics": "<liệt kê chi tiết các nội dung / chuyên đề trong file>",
-  "rawSummary": "<tóm tắt ngắn gọn cấu trúc đề>"
+  "detailedTopics": "<liệt kê ĐẦY ĐỦ nguyên văn từng bài học, từng dạng toán / nội dung trọng tâm có trong file>",
+  "rawSummary": "<tóm tắt ngắn gọn cấu trúc đề và phạm vi kiến thức>"
 }`;
 
-        const contents: any = extractedText.trim().length > 10
-          ? `${prompt}\n\n=== NỘI DUNG FILE ===\n${extractedText.slice(0, 12000)}`
-          : [
+        const textPart = extractedText.trim().length > 10
+          ? `${prompt}\n\n=== NỘI DUNG FILE ===\n${extractedText.slice(0, 18000)}`
+          : prompt;
+
+        const contents: any = isPdfOrImage
+          ? [
               {
                 inlineData: {
                   data: fileBase64.replace(/^data:.*?;base64,/, ''),
-                  mimeType: lowerName.endsWith('.pdf') ? 'application/pdf' : mimeType || 'image/jpeg',
+                  mimeType: lowerName.endsWith('.pdf') || mimeType.includes('pdf') ? 'application/pdf' : mimeType || 'image/jpeg',
                 },
               },
-              { text: prompt },
-            ];
+              { text: textPart },
+            ]
+          : textPart;
 
         for (const model of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite']) {
           try {
@@ -174,7 +202,9 @@ Trả về DUY NHẤT 1 JSON:
                 }
                 if (!parsed.durationMinutes || parsed.durationMinutes <= 0) parsed.durationMinutes = 45;
                 if (!parsed.totalPoints || parsed.totalPoints <= 0) parsed.totalPoints = 10;
-                parsed.rawMatrixText = extractedText.slice(0, 12000);
+                parsed.rawMatrixText = (
+                  extractedText || [parsed.detailedTopics, parsed.rawSummary].filter(Boolean).join('\n')
+                ).slice(0, 18000);
                 return res.status(200).json({ success: true, matrix: parsed });
               }
             }

@@ -2054,7 +2054,7 @@ export const StudentExamRoom: React.FC<StudentExamRoomProps> = ({
                             </span>
 
                             {/* Option content */}
-                            <div className="flex-1 text-sm sm:text-base leading-relaxed text-slate-800 font-medium break-words overflow-x-auto max-w-full">
+                            <div className="flex-1 text-sm sm:text-base leading-relaxed text-slate-800 font-medium break-words overflow-x-auto overflow-y-hidden py-1 max-w-full">
                               <MathRenderer
                                 content={opt.replace(/^[A-D]\.\s*/, '')}
                                 className="text-sm sm:text-base leading-relaxed"

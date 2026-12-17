@@ -165,7 +165,9 @@ export function detectTopicFromContent(
       combined.includes('mặt cầu') ||
       combined.includes('mat cau') ||
       combined.includes('tích có hướng') ||
-      (combined.includes('mặt phẳng') && combined.includes('vectơ pháp tuyến'));
+      combined.includes('vectơ pháp tuyến') ||
+      combined.includes('phương trình mặt phẳng') ||
+      combined.includes('phương trình đường thẳng');
 
     const hasCalculus =
       combined.includes('khảo sát hàm số') ||
@@ -201,18 +203,26 @@ export function detectTopicFromContent(
       combined.includes('tích phân') ||
       combined.includes('tich phan');
 
-    const hasProbStat =
+    const hasStats =
+      combined.includes('mẫu số liệu') ||
+      combined.includes('thống kê') ||
+      combined.includes('tứ phân vị') ||
+      combined.includes('phương sai') ||
+      combined.includes('độ lệch chuẩn') ||
+      combined.includes('khoảng biến thiên');
+
+    const hasProb =
       combined.includes('xác suất') ||
       combined.includes('xac suat') ||
       combined.includes('bayes') ||
-      combined.includes('mẫu số liệu') ||
-      combined.includes('thống kê');
+      combined.includes('biến cố');
 
     const matched: string[] = [];
     if (hasCalculus) matched.push('Khảo Sát Hàm Số & Ứng Dụng Đạo Hàm');
     if (hasIntegral) matched.push('Nguyên Hàm & Tích Phân');
     if (hasOxyz) matched.push('Hình Học Không Gian Oxyz');
-    if (hasProbStat) matched.push('Xác Suất & Thống Kê');
+    if (hasStats) matched.push('Thống Kê & Mẫu Số Liệu Ghép Nhóm');
+    if (hasProb) matched.push('Xác Suất Có Điều Kiện & Bayes');
 
     if (matched.length > 0) {
       return matched.join(', ');
@@ -231,8 +241,11 @@ export function detectTopicFromContent(
     if (combined.includes('mũ') || combined.includes('logarit')) {
       matched.push('Hàm Số Mũ & Logarit');
     }
-    if (combined.includes('xác suất') || combined.includes('thống kê') || combined.includes('mẫu số liệu')) {
-      matched.push('Thống Kê & Xác Suất');
+    if (combined.includes('mẫu số liệu') || combined.includes('thống kê') || combined.includes('tứ phân vị')) {
+      matched.push('Thống Kê & Mẫu Số Liệu Ghép Nhóm');
+    }
+    if (combined.includes('xác suất') || combined.includes('biến cố')) {
+      matched.push('Xác Suất');
     }
     if (combined.includes('song song') || combined.includes('vuông góc') || combined.includes('hình chóp') || combined.includes('lăng trụ') || combined.includes('hình học')) {
       matched.push('Hình Học Không Gian');
@@ -246,6 +259,7 @@ export function detectTopicFromContent(
     if (combined.includes('bất phương trình') || combined.includes('tam thức')) matched.push('Bất Phương Trình & Tam Thức Bậc Hai');
     if (combined.includes('hàm số bậc hai') || combined.includes('parabol') || combined.includes('hàm số')) matched.push('Hàm Số Bậc Hai');
     if (combined.includes('vectơ') || combined.includes('oxy') || combined.includes('tọa độ')) matched.push('Vectơ & Phương Pháp Tọa Độ Oxy');
+    if (combined.includes('mẫu số liệu') || combined.includes('thống kê')) matched.push('Thống Kê');
     if (combined.includes('xác suất') || combined.includes('tổ hợp')) matched.push('Đại Số Tổ Hợp & Xác Suất');
     if (matched.length > 0) {
       return matched.join(', ');

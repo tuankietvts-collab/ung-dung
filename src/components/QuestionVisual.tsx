@@ -17,6 +17,44 @@ interface QuestionVisualProps {
  * Tự động nhận diện loại trực quan (đồ thị, bảng biến thiên, bảng xét dấu)
  * từ văn bản câu hỏi nếu visualType chưa được gán sẵn.
  */
+function isPureTheoryOrFormulaQuestion(text?: string): boolean {
+  if (!text) return false;
+  const lower = text.toLowerCase();
+
+  // If the question explicitly asks to read/compute from an attached table, it IS a table question
+  const hasExplicitTableRef =
+    /cho bảng|bảng sau|bảng dưới|bảng bên|như bảng|bảng tần số ghép nhóm|bảng số liệu ghép nhóm|bảng thống kê sau|bảng phân bố sau/.test(
+      lower
+    );
+
+  // Pure formula, symbol, definition, or abstract property questions
+  const isFormulaOrDefinition =
+    /công thức nào|được tính bằng công thức|được tính bởi công thức|được tính bằng\s*:?\s*$|được xác định bởi|ký hiệu|ý nghĩa|định nghĩa|phát biểu nào|mệnh đề nào sau đây|khẳng định nào sau đây|nhận xét nào sau đây|tính chất nào|giá trị đại diện của nhóm\s*\[\s*a|độ dài của nhóm\s*\[\s*\d|vị trí của\s*\$?\s*q_|tương ứng với vị trí nào|khi tất cả các giá trị|nếu tất cả các giá trị|mẫu số liệu có\s*\$?\s*n\s*=\s*\d+\s*\$?\s*\.\s*vị trí|khoảng biến thiên\s*\$?\s*r\s*=\s*\d+|phương sai\s*\$?\s*s\^2\s*\$?\s*của mẫu số liệu ghép nhóm được tính|số trung bình của mẫu số liệu ghép nhóm được tính|độ lệch chuẩn\s*\$?\s*s\s*\$?\s*là\s*:/.test(
+      lower
+    );
+
+  // Abstract symbolic interval [a; b) or [u_i; u_{i+1})
+  const hasAbstractInterval = /\[\s*(?:a|u_i|u_k|x_i|a_i)\s*;\s*(?:b|u_\{?i\+1\}?|u_\{?k\+1\}?|b_i)\s*[\)\]]/i.test(text);
+
+  // Inline raw data list (ungrouped sample like "2; 4; 6; 8" or "4, 6, 8, 10")
+  const hasInlineRawSample =
+    /(?:mẫu số liệu|các giá trị)\s*(?:gồm|:)?\s*\$?\s*\d+(?:\.\d+)?\s*[;,]\s*\d+/i.test(text) &&
+    !lower.includes('ghép nhóm');
+
+  if (hasInlineRawSample || hasAbstractInterval) return true;
+  if (isFormulaOrDefinition && !hasExplicitTableRef) return true;
+
+  // Short definition/concept True-False stem like "Cho mẫu số liệu ghép nhóm với n = 100." without table mention
+  if (
+    !hasExplicitTableRef &&
+    /mẫu số liệu ghép nhóm\s*(?:với|có)\s*\$?\s*n\s*=\s*\d+\s*\$?\s*[.,]?$/i.test(lower.trim())
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function inferVisualTypeFromText(text?: string): QuestionVisualType | null {
   if (!text) return null;
   const lower = text.toLowerCase();
@@ -78,32 +116,28 @@ function inferVisualTypeFromText(text?: string): QuestionVisualType | null {
     return 'geometry_pyramid';
   }
 
-  // 6. Nhận diện Bảng thống kê (cho câu hỏi bảng số liệu hoặc mẫu số liệu ghép nhóm chưa có bảng đính kèm)
-  const isAbstractIntervalFormula =
-    /\[\s*a\s*;\s*b\s*[\)\]]/i.test(text) &&
-    !lower.includes('cho bảng') &&
-    !lower.includes('bảng sau') &&
-    !lower.includes('bảng dưới');
-  const isInlineRawSample =
-    /cho mẫu số liệu\s*(?:gồm|:)?\s*\$?\s*\d+(?:\.\d+)?\s*[;,]\s*\d+/i.test(text) &&
-    !lower.includes('ghép nhóm');
+  // 6. Nhận diện Bảng thống kê CHỈ KHI câu hỏi thực sự tham chiếu bảng số liệu hoặc yêu cầu tính trên mẫu ghép nhóm cụ thể (TUYỆT ĐỐI không gắn vào câu hỏi công thức / lý thuyết!)
+  if (isPureTheoryOrFormulaQuestion(text)) {
+    return null;
+  }
 
-  if (
-    !isAbstractIntervalFormula &&
-    !isInlineRawSample &&
-    (lower.includes('bảng tần số') ||
-      lower.includes('bảng số liệu') ||
-      lower.includes('bảng thống kê') ||
-      lower.includes('bảng ghép nhóm') ||
-      lower.includes('bảng phân bố') ||
-      lower.includes('cho bảng sau') ||
-      lower.includes('như bảng') ||
-      lower.includes('bảng dưới đây') ||
-      lower.includes('bảng bên') ||
-      lower.includes('mẫu số liệu ghép nhóm') ||
-      lower.includes('số liệu ghép nhóm') ||
-      lower.includes('tần số ghép nhóm'))
-  ) {
+  const referencesConcreteTable =
+    lower.includes('bảng tần số') ||
+    lower.includes('bảng số liệu') ||
+    lower.includes('bảng thống kê') ||
+    lower.includes('bảng ghép nhóm') ||
+    lower.includes('bảng phân bố') ||
+    lower.includes('cho bảng sau') ||
+    lower.includes('như bảng') ||
+    lower.includes('bảng dưới đây') ||
+    lower.includes('bảng bên');
+
+  const asksNumericGroupedStat =
+    (lower.includes('mẫu số liệu ghép nhóm') || lower.includes('số liệu ghép nhóm')) &&
+    /(tính|tìm|xác định|cho)\s+(?:số trung bình|trung vị|mốt|nhóm chứa mốt|tứ phân vị|khoảng biến thiên|khoảng tứ phân vị|phương sai|độ lệch chuẩn)/i.test(lower) &&
+    !lower.includes('công thức');
+
+  if (referencesConcreteTable || asksNumericGroupedStat) {
     return 'statistics_table';
   }
 
@@ -136,7 +170,7 @@ export const QuestionVisual: React.FC<QuestionVisualProps> = ({
   const effectiveType = visualType || (forceAutoDetect ? inferVisualTypeFromText(questionText) : null);
 
   if (!effectiveType) return null;
-  if (effectiveType === 'statistics_table' && hasEmbeddedTable(questionText)) {
+  if (effectiveType === 'statistics_table' && (hasEmbeddedTable(questionText) || isPureTheoryOrFormulaQuestion(questionText))) {
     return null;
   }
 

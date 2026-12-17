@@ -729,11 +729,17 @@ app.post('/api/parse-matrix', async (req, res) => {
     }
     algorithmicMatrix.grade = effectiveDetectedGrade;
 
+    const hasExplicitGradeHint =
+      hasExplicitNameGrade ||
+      /lớp\s*1[012]|toán\s*1[012]|toan\s*1[012]|khối\s*1[012]|khoi\s*1[012]|oxyz|nguyên hàm|tích phân|lượng giác|tam thức bậc hai/.test(
+        combinedGradeText
+      );
+
     // 4. Prepare prompt for AI multimodal or text extraction (NEVER use hardcoded concrete topics in schema!)
     const prompt = `
-Bạn là chuyên gia thẩm định và đọc Ma trận / Bảng đặc tả đề thi môn Toán THPT Việt Nam (GDPT 2018).
-Nhiệm vụ TỐI QUAN TRỌNG: ĐỌC KỸ 100% NỘI DUNG FILE MA TRẬN ĐÍNH KÈM ("${fileName}") VÀ BÓC TÁCH CHÍNH XÁC TUYỆT ĐỐI TỪNG THÔNG SỐ:
-1. Khối lớp ("10", "11", hoặc "12"): Gợi ý nhận diện ban đầu là "${effectiveDetectedGrade}", nhưng nếu trong nội dung ma trận ghi rõ lớp khác (vd Lớp 10/11/12), lấy ĐÚNG lớp trong ma trận.
+Bạn là chuyên gia thẩm định và đọc Ma trận / Bảng đặc tả / Đề cương ôn tập môn Toán THPT Việt Nam (GDPT 2018).
+Nhiệm vụ TỐI QUAN TRỌNG: ĐỌC KỸ 100% NỘI DUNG FILE ĐÍNH KÈM ("${fileName}") VÀ BÓC TÁCH CHÍNH XÁC TUYỆT ĐỐI TỪNG THÔNG SỐ:
+1. Khối lớp ("10", "11", hoặc "12"): Đọc đúng theo nội dung thực tế trong tài liệu.${hasExplicitGradeHint ? ` Gợi ý nhận diện ban đầu: "${effectiveDetectedGrade}".` : ''}
 2. Số phần của đề thi (1 phần, 2 phần, 3 phần, hoặc 4 phần):
    - Đọc thực tế xem ma trận có những phần nào!
    - part1: Trắc nghiệm nhiều lựa chọn (4 phương án A, B, C, D). Nếu ma trận KHÔNG có phần này, đặt totalQuestions = 0, points = 0.
@@ -741,12 +747,12 @@ Nhiệm vụ TỐI QUAN TRỌNG: ĐỌC KỸ 100% NỘI DUNG FILE MA TRẬN ĐÍ
    - part3: Câu hỏi Trả lời ngắn (short_answer) HOẶC Tự luận (essay nếu đề 2–3 phần không có TLN). Nếu ma trận KHÔNG có phần này, đặt totalQuestions = 0, points = 0.
    - part4: Tự luận riêng biệt (dành cho đề 4 phần có đủ cả Trắc nghiệm + Đúng/Sai + Trả lời ngắn + Tự luận). Nếu ma trận KHÔNG có phần 4, đặt part4.totalQuestions = 0, part4.points = 0.
 3. Đếm CHÍNH XÁC 100% số câu từng mức độ Nhận biết (nhanBiet), Thông hiểu (thongHieu), Vận dụng (vanDung), Vận dụng cao (vanDungCao), tổng số câu (totalQuestions) và tổng điểm (points) của từng phần. TUYỆT ĐỐI KHÔNG tự ép về 12/4/6 nếu ma trận ghi số khác!
-4. Trích xuất ĐẦY ĐỦ tên tất cả các chủ đề/bài học trong ma trận vào "topic" và chi tiết từng dòng chủ đề + phân bố câu hỏi mức độ NB/TH/VD/VDC vào "detailedTopics".
+4. Trích xuất ĐÚNG ĐẦY ĐỦ tên tất cả các chủ đề/bài học thực tế trong file vào "topic" (tuyệt đối không thêm chủ đề ngoài file) và trích xuất NGUYÊN VĂN chi tiết từng chương, bài học, dạng toán và phân bố câu hỏi mức độ NB/TH/VD/VDC vào "detailedTopics".
 
 TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
 {
-  "topic": "<liệt kê ngắn gọn chính xác các chuyên đề / bài học có trong ma trận>",
-  "grade": "${effectiveDetectedGrade}",
+  "topic": "<liệt kê ngắn gọn chính xác các chuyên đề / bài học thực tế có trong tài liệu>",
+  "grade": "${hasExplicitGradeHint ? effectiveDetectedGrade : '12'}",
   "textbook": "<tên bộ sách nếu ghi trong file, mặc định Kết Nối Tri Thức Với Cuộc Sống>",
   "durationMinutes": <số phút làm bài trong ma trận, vd 45, 60, hoặc 90>,
   "totalPoints": <tổng điểm toàn bài, thường 10.0>,
@@ -789,16 +795,19 @@ TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
     "points": <số điểm Phần IV, 0 nếu không có>
   },
   "part3Type": "<short_answer | essay>",
-  "detailedTopics": "<chi tiết từng dòng chủ đề/kiến thức trong ma trận kèm số câu từng phần và mức độ NB/TH/VD/VDC>",
+  "detailedTopics": "<chi tiết từng dòng bài học/kiến thức/dạng toán trong tài liệu kèm số câu từng phần và mức độ NB/TH/VD/VDC>",
   "rawSummary": "<tóm tắt số phần, số câu và điểm từng phần>"
 }
 `;
 
-    let contentPayload: any = prompt;
+    const textPayload =
+      extractedText && extractedText.trim().length > 10
+        ? `${prompt}\n\n=== NỘI DUNG MA TRẬN / ĐỀ CƯƠNG TRÍCH XUẤT TỪ FILE (${fileName}) ===\n${extractedText.slice(0, 18000)}`
+        : prompt;
 
-    if (extractedText && extractedText.trim().length > 10) {
-      contentPayload = `${prompt}\n\n=== NỘI DUNG MA TRẬN TRÍCH XUẤT TỪ FILE (${fileName}) ===\n${extractedText}`;
-    } else if (fileBase64 && isPdfOrImageFile(fileName, mimeType)) {
+    let contentPayload: any = textPayload;
+
+    if (fileBase64 && isPdfOrImageFile(fileName, mimeType)) {
       const cleanBase64 = fileBase64.replace(/^data:.*?;base64,/, '');
       let effectiveMime = mimeType;
       if (!effectiveMime || effectiveMime === 'application/octet-stream') {
@@ -812,7 +821,7 @@ TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
             mimeType: effectiveMime,
           },
         },
-        { text: prompt },
+        { text: textPayload },
       ];
     }
 
@@ -988,7 +997,12 @@ TRẢ VỀ DUY NHẤT JSON THUẦN TÚY (KHÔNG markdown \`\`\`json):
     if (!parsedMatrix.detailedTopics && algorithmicMatrix.detailedTopics) {
       parsedMatrix.detailedTopics = algorithmicMatrix.detailedTopics;
     }
-    parsedMatrix.rawMatrixText = (extractedText || rawText || algorithmicMatrix.rawMatrixText || '').slice(0, 12000);
+    parsedMatrix.rawMatrixText = (
+      extractedText ||
+      rawText ||
+      algorithmicMatrix.rawMatrixText ||
+      [parsedMatrix.detailedTopics, parsedMatrix.rawSummary].filter(Boolean).join('\n')
+    ).slice(0, 18000);
 
     // Ensure parsedMatrix.topic is strictly scoped to actual topics inside the uploaded matrix/outline
     const matrixScope = analyzeTopicScope({
@@ -1045,10 +1059,11 @@ Nhiệm vụ TỐI QUAN TRỌNG: Đọc kỹ toàn bộ tài liệu đính kèm 
 ${docScope.strictPromptDirective}
 
 QUY TẮC CÔNG THỨC & NỘI DUNG BẮT BUỘC:
-1. Công thức Toán: Bọc TẤT CẢ công thức, ký hiệu toán học, biểu thức bằng cú pháp LaTeX chuẩn trong dấu đô-la đơn $...$ hoặc $$...$$ (Ví dụ: $f(x) = x^2 - 3x + 2$, $\\overrightarrow{AB}$, $(-\\infty; 2)$).
-2. Tiền tố câu hỏi: KHÔNG ghi "Câu 1:", "Câu 2:" ở đầu trường 'question' vì giao diện sẽ tự động đánh số.
-3. Đáp án: Đảm bảo có đầy đủ các lựa chọn A, B, C, D trong mảng options của Phần I. Xác định chính xác phương án đúng (A, B, C, hoặc D) và viết lời giải thích chi tiết.
-4. Xuất đầy đủ cả 3 phần của đề thi GDPT 2018 (trừ khi tài liệu chỉ định rõ cấu trúc phần khác):
+1. Công thức Toán: Bọc TẤT CẢ công thức, ký hiệu toán học, biểu thức bằng cú pháp LaTeX chuẩn trong dấu đô-la đơn $...$ hoặc $$...$$ (Ví dụ: $f(x) = x^2 - 3x + 2$, $\\overrightarrow{AB}$, $\\dfrac{3n}{4}$, $(-\\infty; 2)$). Phân số viết bằng $\\dfrac{a}{b}$, không viết gạch chéo n/4 hay (a+b)/2.
+2. Bảng thống kê: Nếu câu hỏi dùng bảng số liệu ghép nhóm, tự viết bảng Markdown 2 cột (Nhóm | Tần số) với các bộ số liệu KHÁC NHAU cho mỗi câu (KHÔNG lặp lại 1 bảng cho nhiều câu). TUYỆT ĐỐI KHÔNG gắn visualType: "statistics_table" cho các câu hỏi lý thuyết hoặc hỏi công thức.
+3. Tiền tố câu hỏi: KHÔNG ghi "Câu 1:", "Câu 2:" ở đầu trường 'question' vì giao diện sẽ tự động đánh số.
+4. Đáp án: Đảm bảo có đầy đủ các lựa chọn A, B, C, D trong mảng options của Phần I. Xác định chính xác phương án đúng (A, B, C, hoặc D) và viết lời giải thích chi tiết.
+5. Xuất đầy đủ cả 3 phần của đề thi GDPT 2018 (trừ khi tài liệu chỉ định rõ cấu trúc phần khác):
    - Phần I: Trắc nghiệm 4 lựa chọn (multipleChoice)
    - Phần II: Trắc nghiệm Đúng/Sai (trueFalseQuestions) kèm 4 ý a, b, c, d
    - Phần III: Câu trả lời ngắn hoặc Tự luận (essays) — với trả lời ngắn, mỗi câu chỉ có 1 đáp số con số duy nhất.
@@ -1096,12 +1111,15 @@ BẮT BUỘC trả về DUY NHẤT định dạng JSON thuần túy (không bọ
 }
 `;
 
-    let payload: any = promptInstruction;
+    const fullTextPrompt =
+      extractedText && extractedText.trim().length > 0
+        ? `Nội dung tài liệu được trích xuất từ file (${fileName}):\n\n${extractedText.slice(0, 24000)}\n\n${promptInstruction}`
+        : promptInstruction;
 
-    if (extractedText && extractedText.trim().length > 0) {
-      payload = `Nội dung tài liệu được trích xuất từ file (${fileName}):\n\n${extractedText}\n\n${promptInstruction}`;
-    } else if (fileBase64) {
-      let cleanBase64 = fileBase64.replace(/^data:.*?;base64,/, '');
+    let payload: any = fullTextPrompt;
+
+    if (fileBase64 && isPdfOrImageFile(fileName, mimeType)) {
+      const cleanBase64 = fileBase64.replace(/^data:.*?;base64,/, '');
       let effectiveMime = mimeType;
       if (!effectiveMime) {
         effectiveMime = fileName.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg';
@@ -1113,9 +1131,9 @@ BẮT BUỘC trả về DUY NHẤT định dạng JSON thuần túy (không bọ
             mimeType: effectiveMime,
           },
         },
-        { text: promptInstruction },
+        { text: fullTextPrompt },
       ];
-    } else {
+    } else if (!extractedText || !extractedText.trim()) {
       return res.status(400).json({ success: false, error: 'Không có dữ liệu file hoặc nội dung trích xuất.' });
     }
 
@@ -1633,8 +1651,8 @@ ${strictScopeDirective}
 ĐẶC BIỆT LƯU Ý VỀ CÔNG THỨC TOÁN HỌC & ĐỊNH DẠNG CÂU HỎI:
 - TUYỆT ĐỐI KHÔNG ghi 'Câu 1:', 'Câu 2:', 'Bài 1:' trong các trường 'question' hoặc 'prompt' vì hệ thống giao diện sẽ tự động đánh số thứ tự câu hỏi. Chỉ ghi trực tiếp nội dung bài toán (Ví dụ: "Cho hàm số bậc hai...", "Tập nghiệm của bất phương trình...").
 - Mọi công thức toán học, ký hiệu, phân số, tích phân, giới hạn, căn thức, vector PHẢI được viết bằng mã LaTeX chuẩn và bọc trong dấu đô-la đơn $...$ (ví dụ: $y = \\dfrac{2x+1}{x-1}$, $\\dfrac{3n}{4}$, $\\dfrac{a+b}{2}$, $\\lim_{x \\to 1} f(x)$, $\\int_0^1 x^2\\,\\mathrm{d}x$, $(-\\infty; 2)$). TUYỆT ĐỐI dùng $\\dfrac{a}{b}$ cho mọi phân số/biểu thức chia, KHÔNG viết dạng gạch chéo như 'n/4', '3n/4' hay '(a+b)/2'.
-- KHI ĐỀ BÀI CÓ BẢNG THỐNG KÊ / BẢNG TẦN SỐ GHÉP NHÓM: BẮT BUỘC phải cung cấp bảng số liệu cụ thể bằng Markdown 2 cột (KHÔNG viết "Cho mẫu số liệu ghép nhóm..." mà thiếu bảng!), CHỈ hiển thị đúng 2 cột/dòng là Nhóm và Tần số (ví dụ: "| Nhóm | Tần số |\\n| :--- | :---: |\\n| $[4; 6)$ | $8$ | ..."). Tuyệt đối KHÔNG thêm cột Giá trị đại diện, Tần số tích lũy, KHÔNG ghi chú Nhóm Mốt và KHÔNG hiển thị sẵn kết quả Số trung bình, Trung vị, Mốt hay Độ lệch chuẩn trong đề bài.
-- Các câu hỏi có thể kèm thuộc tính visualType: "variation_table_cubic" | "variation_table_rational" | "variation_table_quadratic" | "variation_table_quartic" | "sign_table" | "plot_cubic" | "plot_rational" | "plot_quadratic" | "plot_quartic" | "geometry_oxyz" | "geometry_pyramid" | "statistics_table" và visualCaption. BẮT BUỘC: Nếu câu hỏi nói về đồ thị ("có đồ thị như hình vẽ..."), gán visualType tương ứng ("plot_cubic", "plot_rational", "plot_quadratic"). Nếu câu hỏi nói về bảng biến thiên ("có bảng biến thiên như hình vẽ..."), gán visualType tương ứng ("variation_table_cubic", "variation_table_rational"). Nếu câu hỏi nói về bảng xét dấu, gán visualType: "sign_table". Chỉ gán visualType: "statistics_table" nếu câu hỏi về bảng số liệu ghép nhóm chưa có bảng Markdown đính kèm (nếu đã chèn bảng Markdown 2 cột trong đề thì không cần lặp bảng).
+- KHI ĐỀ BÀI CÓ BẢNG THỐNG KÊ / BẢNG TẦN SỐ GHÉP NHÓM: (1) BẮT BUỘC phải tự viết bảng số liệu cụ thể bằng Markdown 2 cột với CÁC BỘ SỐ LIỆU VÀ NGỮ CẢNH KHÁC NHAU cho mỗi câu hỏi cần bảng (ví dụ: chiều cao, cân nặng, thời gian tự học, thu nhập, tuổi thọ, điểm thi — TUYỆT ĐỐI KHÔNG dùng lại 1 bộ số liệu duy nhất cho cả đề!). CHỈ hiển thị đúng 2 cột/dòng là Nhóm và Tần số (ví dụ: "| Nhóm | Tần số |\\n| :--- | :---: |\\n| $[45; 50)$ | $6$ | ..."). Tuyệt đối KHÔNG thêm cột Giá trị đại diện, Tần số tích lũy, Nhóm Mốt và KHÔNG hiển thị sẵn kết quả Số trung bình, Trung vị, Mốt hay Độ lệch chuẩn.
+- QUY TẮC VISUALTYPE: Chỉ gắn "variation_table_*" khi câu hỏi về bảng biến thiên, "plot_*" khi về đồ thị, "sign_table" khi về bảng xét dấu. ĐỐI VỚI THỐNG KÊ: TUYỆT ĐỐI KHÔNG gắn visualType: "statistics_table" cho các câu hỏi lý thuyết, hỏi công thức ("được tính bằng công thức nào", "tính bằng:"), ký hiệu, hoặc câu không cần bảng số liệu. Nếu đã viết bảng Markdown 2 cột trong đề bài thì KHÔNG cần gắn thêm visualType: "statistics_table".
 - Luôn đặt dấu cách giữa văn bản tiếng Việt và biểu thức toán.
 - Chú ý escape ký hiệu dấu gạch chéo ngược trong chuỗi JSON (ví dụ \\\\dfrac, \\\\lim).
 

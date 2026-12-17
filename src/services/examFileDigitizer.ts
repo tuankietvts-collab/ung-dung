@@ -159,17 +159,20 @@ export function parseExamFromDocumentText(
   }
 
   // Guard against mis-parsing a study guide / outline ("đề cương") that only contains
-  // bare topic/exercise headings ("Bài 1...", "Câu 1...") with no real A/B/C/D options!
+  // bare topic/exercise headings ("Bài 1...", "Câu 1...") with no real A/B/C/D options or keys!
   const realMcCount = multipleChoice.filter(
     (mc) => mc.options.some((opt) => !/^([A-D])\.\s*Phương án \1$/i.test(opt.trim()))
   ).length;
+  const hasRealEssayOrShortAnswer = essays.some(
+    (es) => Boolean(es.shortAnswerKey) || (Array.isArray(es.rubric) && es.rubric.length > 0)
+  );
 
-  // If this looks like a study outline (no real MCQ options AND no TF items), return null
-  // so Gemini / outline-aware generator produces a complete structured exam from the outline!
+  // If this has no real MCQ options, no TF items, and no solved essay/short-answer keys,
+  // treat it as a study outline / knowledge sheet and return null so Gemini generates a full exam!
   const isOutlineLike =
-    /đề\s*cương|de\s*cuong|ôn\s*tập|kiến\s*thức\s*trọng\s*tâm|chuyên\s*đề/i.test(cleanText) &&
     realMcCount === 0 &&
-    trueFalseQuestions.length === 0;
+    trueFalseQuestions.length === 0 &&
+    (!hasRealEssayOrShortAnswer || /đề\s*cương|de\s*cuong|ôn\s*tập|kiến\s*thức\s*trọng\s*tâm|chuyên\s*đề/i.test(cleanText));
 
   if (isOutlineLike || (realMcCount === 0 && trueFalseQuestions.length === 0 && essays.length === 0)) {
     return null;

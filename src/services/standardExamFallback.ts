@@ -106,7 +106,9 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
     baseExam = buildGrade12OxyzExam(part3Type, textbook, randomSuffix, fileName, userTopic);
   } else if (isModuleFocused(scope, 'integrals')) {
     baseExam = buildGrade12IntegralsExam(part3Type, textbook, randomSuffix, fileName, userTopic);
-  } else if (isModuleFocused(scope, 'probability_stats')) {
+  } else if (isModuleFocused(scope, 'statistics')) {
+    baseExam = buildGrade12StatisticsExam(part3Type, textbook, randomSuffix, fileName, userTopic);
+  } else if (isModuleFocused(scope, 'probability')) {
     baseExam = buildGrade12ProbabilityExam(part3Type, textbook, randomSuffix, fileName, userTopic);
   } else if (scope.isSingleOrRestrictedScope && scope.allowedModules.length > 0) {
     baseExam = buildGrade12MultiModuleExam(scope.allowedModules, part3Type, textbook, randomSuffix, fileName, userTopic);
@@ -122,6 +124,18 @@ export function buildStandardGdptExam(options: StandardExamBuildOptions): Exam {
     if (filteredMc.length > 0) baseExam.multipleChoice = filteredMc;
     if (filteredTf.length > 0) baseExam.trueFalseQuestions = filteredTf;
     if (filteredEs.length > 0) baseExam.essays = filteredEs;
+
+    // Supplement from topic-specific bank if grade 10/11 restricted outline focuses on Statistics/Probability
+    if (scope.allowedModules.includes('statistics') && baseExam.multipleChoice.length < 6) {
+      const statsPool = buildGrade12StatisticsExam(part3Type, textbook, randomSuffix, fileName, userTopic);
+      baseExam.multipleChoice = [...baseExam.multipleChoice, ...statsPool.multipleChoice].slice(0, 12);
+      if (baseExam.trueFalseQuestions.length < 2) {
+        baseExam.trueFalseQuestions = [...baseExam.trueFalseQuestions, ...statsPool.trueFalseQuestions].slice(0, 4);
+      }
+      if (baseExam.essays.length < 2) {
+        baseExam.essays = [...baseExam.essays, ...statsPool.essays].slice(0, 6);
+      }
+    }
   }
 
   const built = applyPartsStructure(baseExam, partsStructure, options.matrix, part3Type, scope);
@@ -1940,6 +1954,281 @@ function buildGrade12IntegralsExam(
   };
 }
 
+function buildGrade12StatisticsExam(
+  part3Type: 'short_answer' | 'essay',
+  textbook: string,
+  suffix: number,
+  fileName: string,
+  topic: string = ''
+): Exam {
+  const examCode = `TK12-${suffix}`;
+  const cleanTopic = topic || 'Thống Kê & Mẫu Số Liệu Ghép Nhóm';
+  const examTitle = fileName
+    ? `ĐỀ KIỂM TRA THỐNG KÊ LỚP 12 - (${cleanTopic.toUpperCase()})`
+    : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${cleanTopic.toUpperCase()}`;
+
+  const multipleChoice: MultipleChoiceQuestion[] = [
+    {
+      id: 'mc_1',
+      question:
+        'Cho bảng tần số ghép nhóm thời gian tự học (phút/ngày) của $40$ học sinh:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[30; 45)$ | $6$ |\n| $[45; 60)$ | $14$ |\n| $[60; 75)$ | $12$ |\n| $[75; 90)$ | $8$ |\n\nKhoảng biến thiên của mẫu số liệu ghép nhóm bằng:',
+      options: ['A. $60$', 'B. $45$', 'C. $40$', 'D. $15$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Khoảng biến thiên $R = 90 - 30 = 60$.',
+    },
+    {
+      id: 'mc_2',
+      question:
+        'Thống kê chiều cao (cm) của $40$ cây keo giống cho bởi bảng tần số ghép nhóm sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[150; 155)$ | $4$ |\n| $[155; 160)$ | $10$ |\n| $[160; 165)$ | $16$ |\n| $[165; 170)$ | $7$ |\n| $[170; 175)$ | $3$ |\n\nNhóm chứa mốt của mẫu số liệu ghép nhóm trên là:',
+      options: ['A. $[160; 165)$', 'B. $[155; 160)$', 'C. $[165; 170)$', 'D. $[150; 155)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Nhóm $[160; 165)$ có tần số lớn nhất là $16$.',
+    },
+    {
+      id: 'mc_3',
+      question: 'Số trung bình $\\overline{x}$ của mẫu số liệu ghép nhóm có cỡ mẫu $n$ được tính bằng công thức nào sau đây?',
+      options: [
+        'A. $\\overline{x} = \\dfrac{\\sum n_i x_i}{n}$',
+        'B. $\\overline{x} = \\dfrac{\\sum n_i}{n}$',
+        'C. $\\overline{x} = \\sum n_i x_i$',
+        'D. $\\overline{x} = \\dfrac{\\sum x_i}{n}$',
+      ],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Số trung bình mẫu ghép nhóm là $\\overline{x} = \\dfrac{\\sum n_i x_i}{n}$ với $x_i$ là giá trị đại diện mỗi nhóm.',
+    },
+    {
+      id: 'mc_4',
+      question: 'Giá trị đại diện của nhóm $[a; b)$ trong bảng tần số ghép nhóm là:',
+      options: ['A. $\\dfrac{a + b}{2}$', 'B. $a + b$', 'C. $b - a$', 'D. $a$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Giá trị đại diện của nhóm $[a; b)$ bằng trung bình cộng hai đầu mút $\\dfrac{a + b}{2}$.',
+    },
+    {
+      id: 'mc_5',
+      question: 'Tứ phân vị thứ ba $Q_3$ trong mẫu số liệu ghép nhóm có cỡ mẫu $n$ tương ứng với vị trí nào?',
+      options: ['A. $\\dfrac{3n}{4}$', 'B. $\\dfrac{n}{4}$', 'C. $\\dfrac{n}{2}$', 'D. $n$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Tứ phân vị thứ ba chia $75\\%$ số liệu, tương ứng vị trí $\\dfrac{3n}{4}$.',
+    },
+    {
+      id: 'mc_6',
+      question:
+        'Khảo sát lượng điện tiêu thụ (kWh) của $40$ hộ gia đình trong một tháng thu được bảng số liệu:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[100; 150)$ | $8$ |\n| $[150; 200)$ | $14$ |\n| $[200; 250)$ | $12$ |\n| $[250; 300)$ | $6$ |\n\nNhóm chứa trung vị của mẫu số liệu ghép nhóm là:',
+      options: ['A. $[150; 200)$', 'B. $[200; 250)$', 'C. $[100; 150)$', 'D. $[250; 300)$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Ta có $\\dfrac{n}{2} = 20$. Tần số tích lũy đến hết nhóm $2$ là $8 + 14 = 22 > 20$, nên trung vị thuộc nhóm $[150; 200)$.',
+    },
+    {
+      id: 'mc_7',
+      question: 'Phương sai $s^2$ của mẫu số liệu ghép nhóm được tính bằng công thức nào?',
+      options: [
+        'A. $s^2 = \\dfrac{\\sum n_i (x_i - \\overline{x})^2}{n}$',
+        'B. $s^2 = \\dfrac{\\sum n_i (x_i - \\overline{x})}{n}$',
+        'C. $s^2 = \\dfrac{\\sum (x_i - \\overline{x})^2}{n}$',
+        'D. $s^2 = \\sum n_i (x_i - \\overline{x})^2$',
+      ],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Phương sai mẫu số liệu ghép nhóm: $s^2 = \\dfrac{\\sum n_i (x_i - \\overline{x})^2}{n}$.',
+    },
+    {
+      id: 'mc_8',
+      question: 'Nếu tất cả các giá trị trong mẫu số liệu đều bằng nhau thì độ lệch chuẩn của mẫu bằng bao nhiêu?',
+      options: ['A. $0$', 'B. $1$', 'C. $-1$', 'D. Không xác định'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Khi mọi giá trị bằng số trung bình, độ lệch bằng $0$ nên phương sai và độ lệch chuẩn đều bằng $0$.',
+    },
+    {
+      id: 'mc_9',
+      question: 'Cho mẫu số liệu gồm các giá trị $2; 4; 6; 8$. Phương sai của mẫu số liệu bằng:',
+      options: ['A. $5$', 'B. $4$', 'C. $2$', 'D. $2.5$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Số trung bình $\\overline{x} = 5$. Phương sai $s^2 = \\dfrac{9 + 1 + 1 + 9}{4} = 5$.',
+    },
+    {
+      id: 'mc_10',
+      question:
+        'Kiểm tra tuổi thọ (năm) của $40$ viên pin thu được mẫu số liệu ghép nhóm:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[2; 4)$ | $5$ |\n| $[4; 6)$ | $11$ |\n| $[6; 8)$ | $16$ |\n| $[8; 10)$ | $8$ |\n\nSố trung bình cộng của mẫu số liệu ghép nhóm trên bằng:',
+      options: ['A. $6.35$', 'B. $6.15$', 'C. $6.50$', 'D. $6.25$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: '$\\overline{x} = \\dfrac{5\\cdot 3 + 11\\cdot 5 + 16\\cdot 7 + 8\\cdot 9}{40} = \\dfrac{254}{40} = 6.35$.',
+    },
+    {
+      id: 'mc_11',
+      question: 'Khoảng tứ phân vị $\\Delta_Q$ được tính bởi công thức nào?',
+      options: ['A. $Q_3 - Q_1$', 'B. $Q_3 + Q_1$', 'C. $Q_2 - Q_1$', 'D. $\\dfrac{Q_3 - Q_1}{2}$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$.',
+    },
+    {
+      id: 'mc_12',
+      question: 'Độ dài của nhóm $[15; 25)$ bằng:',
+      options: ['A. $10$', 'B. $20$', 'C. $40$', 'D. $5$'],
+      correctAnswer: 'A',
+      points: 0.25,
+      explanation: 'Độ dài nhóm $[a; b)$ bằng $b - a = 25 - 15 = 10$.',
+    },
+  ];
+
+  const trueFalseQuestions: TrueFalseQuestion[] = [
+    {
+      id: 'tf_1',
+      prompt:
+        'Xét bảng tần số ghép nhóm biểu diễn kết quả đo cân nặng (kg) của $40$ học sinh khối 12:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[45; 50)$ | $5$ |\n| $[50; 55)$ | $12$ |\n| $[55; 60)$ | $15$ |\n| $[60; 65)$ | $8$ |\n\nXét tính đúng sai của các khẳng định sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Nhóm chứa mốt của mẫu số liệu ghép nhóm trên là $[55; 60)$.', isCorrect: true },
+        { key: 'b', statement: 'Khoảng biến thiên của mẫu số liệu ghép nhóm bằng $20$.', isCorrect: true },
+        { key: 'c', statement: 'Giá trị đại diện của nhóm $[50; 55)$ bằng $52.5$.', isCorrect: true },
+        { key: 'd', statement: 'Phương sai của một mẫu số liệu có thể nhận giá trị âm.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_2',
+      prompt:
+        'Thành tích chạy $100\\text{ m}$ (giây) của $24$ vận động viên được ghi lại trong bảng sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[11.0; 11.5)$ | $4$ |\n| $[11.5; 12.0)$ | $10$ |\n| $[12.0; 12.5)$ | $8$ |\n| $[12.5; 13.0)$ | $2$ |\n\nXét các mệnh đề sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Cỡ mẫu của bảng số liệu trên là $n = 24$.', isCorrect: true },
+        { key: 'b', statement: 'Nhóm chứa trung vị là $[11.5; 12.0)$.', isCorrect: true },
+        { key: 'c', statement: 'Khoảng biến thiên của mẫu số liệu bằng $2$.', isCorrect: true },
+        { key: 'd', statement: 'Độ lệch chuẩn có đơn vị khác với đơn vị đo thời gian ban đầu.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_3',
+      prompt: 'Xét các đặc trưng đo xu thế trung tâm và độ phân tán của mẫu số liệu ghép nhóm có cỡ mẫu $n = 100$:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Số trung bình cộng bị ảnh hưởng bởi giá trị bất thường (ngoại lệ).', isCorrect: true },
+        { key: 'b', statement: 'Độ lệch chuẩn của mẫu số liệu luôn không âm.', isCorrect: true },
+        { key: 'c', statement: 'Tứ phân vị thứ hai $Q_2$ trùng với trung vị $M_e$ của mẫu số liệu.', isCorrect: true },
+        { key: 'd', statement: 'Khoảng tứ phân vị được tính bằng $\\Delta_Q = Q_3 + Q_1$.', isCorrect: false },
+      ],
+    },
+    {
+      id: 'tf_4',
+      prompt:
+        'Khảo sát mức thu nhập hàng tháng (triệu đồng) của $40$ nhân viên văn phòng cho kết quả:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[5; 10)$ | $6$ |\n| $[10; 15)$ | $14$ |\n| $[15; 20)$ | $12$ |\n| $[20; 25)$ | $8$ |\n\nXét các khẳng định sau:',
+      pointsPerSub: 0.25,
+      items: [
+        { key: 'a', statement: 'Số nhân viên có thu nhập từ $10$ đến dưới $20$ triệu đồng là $26$.', isCorrect: true },
+        { key: 'b', statement: 'Tứ phân vị thứ nhất $Q_1$ thuộc nhóm $[10; 15)$.', isCorrect: true },
+        { key: 'c', statement: 'Tứ phân vị thứ ba $Q_3$ thuộc nhóm $[15; 20)$.', isCorrect: true },
+        { key: 'd', statement: 'Độ dài của mỗi nhóm số liệu trên đều bằng $10$.', isCorrect: false },
+      ],
+    },
+  ];
+
+  const statsShort: EssayQuestion[] = [
+    {
+      id: 'short_1',
+      type: 'short_answer',
+      question: 'Tính phương sai của mẫu số liệu gồm $5$ giá trị: $4; 6; 8; 10; 12$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '8',
+      rubric: [{ step: 'Bước 1', description: '$\\overline{x} = 8 \\implies s^2 = \\dfrac{16 + 4 + 0 + 4 + 16}{5} = 8$.', points: 0.5 }],
+    },
+    {
+      id: 'short_2',
+      type: 'short_answer',
+      question:
+        'Cho bảng tần số ghép nhóm điểm kiểm tra Toán của $40$ học sinh:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[4; 5.5)$ | $4$ |\n| $[5.5; 7.0)$ | $12$ |\n| $[7.0; 8.5)$ | $18$ |\n| $[8.5; 10.0]$ | $6$ |\n\nTính khoảng biến thiên $R$ của mẫu số liệu ghép nhóm trên.',
+      maxPoints: 0.5,
+      shortAnswerKey: '6',
+      rubric: [{ step: 'Bước 1', description: '$R = 10.0 - 4 = 6$.', points: 0.5 }],
+    },
+    {
+      id: 'short_3',
+      type: 'short_answer',
+      question: 'Một mẫu số liệu ghép nhóm có phương sai $s^2 = 12.25$. Tính độ lệch chuẩn $s$ của mẫu số liệu đó.',
+      maxPoints: 0.5,
+      shortAnswerKey: '3.5',
+      rubric: [{ step: 'Bước 1', description: '$s = \\sqrt{12.25} = 3.5$.', points: 0.5 }],
+    },
+    {
+      id: 'short_4',
+      type: 'short_answer',
+      question:
+        'Thời gian đi học (phút) của $20$ học sinh được thống kê ở bảng sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[10; 20)$ | $5$ |\n| $[20; 30)$ | $10$ |\n| $[30; 40)$ | $5$ |\n\nTính số trung bình cộng $\\overline{x}$ của mẫu số liệu ghép nhóm trên.',
+      maxPoints: 0.5,
+      shortAnswerKey: '25',
+      rubric: [{ step: 'Bước 1', description: '$\\overline{x} = \\dfrac{5\\cdot 15 + 10\\cdot 25 + 5\\cdot 35}{20} = 25$.', points: 0.5 }],
+    },
+    {
+      id: 'short_5',
+      type: 'short_answer',
+      question: 'Một mẫu số liệu ghép nhóm có tứ phân vị thứ nhất $Q_1 = 42.5$ và tứ phân vị thứ ba $Q_3 = 58.25$. Tính khoảng tứ phân vị $\\Delta_Q$.',
+      maxPoints: 0.5,
+      shortAnswerKey: '15.75',
+      rubric: [{ step: 'Bước 1', description: '$\\Delta_Q = Q_3 - Q_1 = 58.25 - 42.5 = 15.75$.', points: 0.5 }],
+    },
+    {
+      id: 'short_6',
+      type: 'short_answer',
+      question:
+        'Thời gian ngủ mỗi đêm (giờ) của $40$ người trưởng thành được ghi lại như sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[5; 6)$ | $5$ |\n| $[6; 7)$ | $9$ |\n| $[7; 8)$ | $15$ |\n| $[8; 9)$ | $11$ |\n\nTính mốt $M_o$ của mẫu số liệu ghép nhóm trên.',
+      maxPoints: 0.5,
+      shortAnswerKey: '7.6',
+      rubric: [{ step: 'Bước 1', description: '$M_o = 7 + \\dfrac{15 - 9}{(15 - 9) + (15 - 11)}\\cdot 1 = 7 + \\dfrac{6}{10} = 7.6$.', points: 0.5 }],
+    },
+  ];
+
+  const statsEssays: EssayQuestion[] = [
+    {
+      id: 'essay_stats_1',
+      type: 'essay',
+      question:
+        'Thống kê quãng đường đi bộ mỗi ngày (km) của $40$ người cao tuổi thu được bảng sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[2; 4)$ | $8$ |\n| $[4; 6)$ | $16$ |\n| $[6; 8)$ | $12$ |\n| $[8; 10)$ | $4$ |\n\nHãy tính số trung bình cộng $\\overline{x}$ và xác định nhóm chứa trung vị $M_e$.',
+      maxPoints: 1.5,
+      shortAnswerKey: '5.6',
+      rubric: [
+        { step: 'Bước 1 (0.75 điểm)', description: 'Giá trị đại diện là $3; 5; 7; 9$. Tính $\\overline{x} = \\dfrac{8\\cdot 3 + 16\\cdot 5 + 12\\cdot 7 + 4\\cdot 9}{40} = 5.6$.', points: 0.75 },
+        { step: 'Bước 2 (0.75 điểm)', description: '$\\dfrac{n}{2} = 20$, tần số tích lũy đến hết $[4; 6)$ là $24 > 20$ nên trung vị thuộc nhóm $[4; 6)$.', points: 0.75 },
+      ],
+    },
+    {
+      id: 'essay_stats_2',
+      type: 'essay',
+      question:
+        'Xét mẫu số liệu ghép nhóm về chiều cao (cm) của $20$ cây xanh:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[10; 20)$ | $4$ |\n| $[20; 30)$ | $12$ |\n| $[30; 40)$ | $4$ |\n\nTính phương sai $s^2$ và độ lệch chuẩn $s$ của mẫu số liệu ghép nhóm trên.',
+      maxPoints: 1.5,
+      shortAnswerKey: '40',
+      rubric: [
+        { step: 'Bước 1 (0.5 điểm)', description: 'Tính số trung bình $\\overline{x} = 25$.', points: 0.5 },
+        { step: 'Bước 2 (1.0 điểm)', description: '$s^2 = \\dfrac{4(15-25)^2 + 12(25-25)^2 + 4(35-25)^2}{20} = 40 \\implies s = 2\\sqrt{10} \\approx 6.32$.', points: 1.0 },
+      ],
+    },
+  ];
+
+  return {
+    id: `exam-${Date.now()}`,
+    title: examTitle,
+    examCode,
+    grade: '12',
+    durationMinutes: 45,
+    totalPoints: 10,
+    textbook,
+    topic: cleanTopic,
+    createdAt: new Date().toISOString().split('T')[0],
+    part3Type,
+    multipleChoice,
+    trueFalseQuestions,
+    essays: part3Type === 'short_answer' ? statsShort : statsEssays,
+    part4: statsEssays,
+  };
+}
+
 function buildGrade12ProbabilityExam(
   part3Type: 'short_answer' | 'essay',
   textbook: string,
@@ -1947,10 +2236,10 @@ function buildGrade12ProbabilityExam(
   fileName: string,
   topic: string = ''
 ): Exam {
-  const examCode = `XSTK12-${suffix}`;
-  const cleanTopic = topic || 'Xác Suất Có Điều Kiện & Thống Kê Ghép Nhóm';
+  const examCode = `XS12-${suffix}`;
+  const cleanTopic = topic || 'Xác Suất Có Điều Kiện & Công Thức Bayes';
   const examTitle = fileName
-    ? `ĐỀ KIỂM TRA XÁC SUẤT & THỐNG KÊ LỚP 12 - (${cleanTopic.toUpperCase()})`
+    ? `ĐỀ KIỂM TRA XÁC SUẤT LỚP 12 - (${cleanTopic.toUpperCase()})`
     : `ĐỀ KIỂM TRA MÔN TOÁN LỚP 12 - ${cleanTopic.toUpperCase()}`;
 
   const multipleChoice: MultipleChoiceQuestion[] = [
@@ -1972,28 +2261,37 @@ function buildGrade12ProbabilityExam(
     },
     {
       id: 'mc_3',
-      question: 'Tứ phân vị thứ ba $Q_3$ trong mẫu số liệu ghép nhóm có cỡ mẫu $n$ tương ứng với vị trí nào?',
-      options: ['A. $\\dfrac{3n}{4}$', 'B. $\\dfrac{n}{4}$', 'C. $\\dfrac{n}{2}$', 'D. $n$'],
+      question: 'Cho biến cố $A$ có xác suất $P(A) = 0.7$. Xác suất của biến cố đối $\\overline{A}$ bằng:',
+      options: ['A. $0.3$', 'B. $0.7$', 'C. $1.7$', 'D. $0.49$'],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Tứ phân vị thứ ba chia $75\\%$ số liệu, tương ứng vị trí $\\dfrac{3n}{4}$.',
+      explanation: '$P(\\overline{A}) = 1 - P(A) = 1 - 0.7 = 0.3$.',
     },
     {
       id: 'mc_4',
-      question: 'Giá trị đại diện của nhóm $[a; b)$ trong bảng tần số ghép nhóm là:',
-      options: ['A. $\\dfrac{a + b}{2}$', 'B. $a + b$', 'C. $b - a$', 'D. $a$'],
+      question: 'Với hai biến cố $A$ và $B$ bất kỳ, công thức cộng xác suất nào sau đây luôn đúng?',
+      options: [
+        'A. $P(A \\cup B) = P(A) + P(B) - P(AB)$',
+        'B. $P(A \\cup B) = P(A) + P(B)$',
+        'C. $P(A \\cup B) = P(A) \\cdot P(B)$',
+        'D. $P(A \\cup B) = P(A) + P(B) + P(AB)$',
+      ],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Giá trị đại diện của nhóm $[a; b)$ bằng trung bình cộng hai đầu mút $\\dfrac{a + b}{2}$.',
+      explanation: 'Theo quy tắc cộng xác suất tổng quát: $P(A \\cup B) = P(A) + P(B) - P(AB)$.',
     },
     {
       id: 'mc_5',
-      question:
-        'Cho bảng tần số ghép nhóm thời gian tự học (phút/ngày) của $40$ học sinh như sau:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[30; 45)$ | $6$ |\n| $[45; 60)$ | $14$ |\n| $[60; 75)$ | $12$ |\n| $[75; 90)$ | $8$ |\n\nKhoảng biến thiên của mẫu số liệu ghép nhóm bằng:',
-      options: ['A. $60$', 'B. $45$', 'C. $40$', 'D. $15$'],
+      question: 'Công thức xác suất toàn phần cho hai biến cố $A, B$ với $0 < P(A) < 1$ là:',
+      options: [
+        'A. $P(B) = P(A)P(B|A) + P(\\overline{A})P(B|\\overline{A})$',
+        'B. $P(B) = P(A) + P(\\overline{A})$',
+        'C. $P(B) = P(B|A) + P(B|\\overline{A})$',
+        'D. $P(B) = P(A)P(A|B) + P(\\overline{A})P(\\overline{A}|B)$',
+      ],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Khoảng biến thiên bằng hiệu giữa đầu mút phải của nhóm cuối và đầu mút trái của nhóm đầu: $R = 90 - 30 = 60$.',
+      explanation: 'Đây là phát biểu chuẩn của công thức xác suất toàn phần.',
     },
     {
       id: 'mc_6',
@@ -2005,19 +2303,24 @@ function buildGrade12ProbabilityExam(
     },
     {
       id: 'mc_7',
-      question: 'Nếu tất cả các giá trị trong mẫu số liệu đều bằng nhau thì độ lệch chuẩn của mẫu bằng bao nhiêu?',
-      options: ['A. $0$', 'B. $1$', 'C. $-1$', 'D. Không xác định'],
+      question: 'Theo công thức Bayes với $P(B) > 0$, xác suất có điều kiện $P(A|B)$ bằng:',
+      options: [
+        'A. $\\dfrac{P(A)P(B|A)}{P(B)}$',
+        'B. $\\dfrac{P(B)P(B|A)}{P(A)}$',
+        'C. $\\dfrac{P(A) + P(B|A)}{P(B)}$',
+        'D. $P(A)P(B|A)$',
+      ],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Khi mọi giá trị bằng số trung bình, độ lệch bằng $0$ nên phương sai và độ lệch chuẩn đều bằng $0$.',
+      explanation: 'Công thức Bayes: $P(A|B) = \\dfrac{P(A)P(B|A)}{P(B)}$.',
     },
     {
       id: 'mc_8',
-      question: 'Cho mẫu số liệu gồm các giá trị $2; 4; 6; 8$. Phương sai của mẫu số liệu bằng:',
-      options: ['A. $5$', 'B. $4$', 'C. $2$', 'D. $2.5$'],
+      question: 'Một hộp chứa $5$ viên bi đỏ và $3$ viên bi xanh. Chọn ngẫu nhiên $1$ viên bi. Xác suất để lấy được viên bi đỏ bằng:',
+      options: ['A. $\\dfrac{5}{8}$', 'B. $\\dfrac{3}{8}$', 'C. $\\dfrac{1}{5}$', 'D. $\\dfrac{5}{3}$'],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Số trung bình $\\overline{x} = 5$. Phương sai $s^2 = \\dfrac{9 + 1 + 1 + 9}{4} = 5$.',
+      explanation: 'Không gian mẫu có $8$ phần tử, biến cố có $5$ phần tử nên xác suất là $\\dfrac{5}{8}$.',
     },
     {
       id: 'mc_9',
@@ -2037,19 +2340,19 @@ function buildGrade12ProbabilityExam(
     },
     {
       id: 'mc_11',
-      question: 'Độ dài của nhóm $[15; 25)$ bằng:',
-      options: ['A. $10$', 'B. $20$', 'C. $40$', 'D. $5$'],
+      question: 'Cho hai biến cố $A$ và $B$ độc lập nhau với $P(A) = 0.4$ và $P(B) = 0.5$. Giá trị $P(A \\cup B)$ bằng:',
+      options: ['A. $0.7$', 'B. $0.9$', 'C. $0.2$', 'D. $0.6$'],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Độ dài nhóm $[a; b)$ bằng $b - a = 25 - 15 = 10$.',
+      explanation: '$P(AB) = 0.2 \\implies P(A \\cup B) = 0.4 + 0.5 - 0.2 = 0.7$.',
     },
     {
       id: 'mc_12',
-      question: 'Khoảng tứ phân vị $\\Delta_Q$ được tính bởi công thức nào?',
-      options: ['A. $Q_3 - Q_1$', 'B. $Q_3 + Q_1$', 'C. $Q_2 - Q_1$', 'D. $\\dfrac{Q_3 - Q_1}{2}$'],
+      question: 'Cho hai biến cố $A$ và $B$ xung khắc, biết $P(A) = 0.3$ và $P(B) = 0.4$. Xác suất $P(A \\cup B)$ bằng:',
+      options: ['A. $0.7$', 'B. $0.12$', 'C. $0.1$', 'D. $0.58$'],
       correctAnswer: 'A',
       points: 0.25,
-      explanation: 'Khoảng tứ phân vị $\\Delta_Q = Q_3 - Q_1$.',
+      explanation: 'Vì $A, B$ xung khắc nên $P(A \\cup B) = P(A) + P(B) = 0.3 + 0.4 = 0.7$.',
     },
   ];
 
@@ -2078,14 +2381,13 @@ function buildGrade12ProbabilityExam(
     },
     {
       id: 'tf_3',
-      prompt:
-        'Xét bảng tần số ghép nhóm biểu diễn kết quả đo cân nặng (kg) của $40$ học sinh khối 12:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[45; 50)$ | $5$ |\n| $[50; 55)$ | $12$ |\n| $[55; 60)$ | $15$ |\n| $[60; 65)$ | $8$ |\n\nXét tính đúng sai của các khẳng định sau:',
+      prompt: 'Một nhà máy có hai máy I và II cùng sản xuất một loại linh kiện. Máy I sản xuất $55\\%$ số linh kiện với tỉ lệ lỗi $2\\%$; máy II sản xuất $45\\%$ số linh kiện với tỉ lệ lỗi $4\\%$. Xét tính đúng sai:',
       pointsPerSub: 0.25,
       items: [
-        { key: 'a', statement: 'Nhóm chứa mốt của mẫu số liệu ghép nhóm trên là $[55; 60)$.', isCorrect: true },
-        { key: 'b', statement: 'Khoảng biến thiên của mẫu số liệu ghép nhóm bằng $20$.', isCorrect: true },
-        { key: 'c', statement: 'Tứ phân vị thứ hai $Q_2$ trùng với trung vị $M_e$ của mẫu số liệu ghép nhóm.', isCorrect: true },
-        { key: 'd', statement: 'Phương sai của một mẫu số liệu có thể nhận giá trị âm.', isCorrect: false },
+        { key: 'a', statement: 'Xác suất một linh kiện chọn ngẫu nhiên do máy II sản xuất là $0.45$.', isCorrect: true },
+        { key: 'b', statement: 'Xác suất chọn được linh kiện bị lỗi của nhà máy là $0.029$.', isCorrect: true },
+        { key: 'c', statement: 'Xác suất chọn được linh kiện đạt chuẩn từ máy I là $0.98$.', isCorrect: true },
+        { key: 'd', statement: 'Hai biến cố chọn linh kiện do máy I và chọn linh kiện do máy II không xung khắc.', isCorrect: false },
       ],
     },
     {
@@ -2129,10 +2431,10 @@ function buildGrade12ProbabilityExam(
     {
       id: 'short_4',
       type: 'short_answer',
-      question: 'Tính phương sai của mẫu số liệu gồm $5$ giá trị: $4; 6; 8; 10; 12$.',
+      question: 'Tung một đồng xu cân đối đồng chất $3$ lần liên tiếp. Tính xác suất để có ít nhất $1$ lần xuất hiện mặt sấp.',
       maxPoints: 0.5,
-      shortAnswerKey: '8',
-      rubric: [{ step: 'Bước 1', description: '$\\overline{x} = 8 \\implies s^2 = \\dfrac{16 + 4 + 0 + 4 + 16}{5} = 8$.', points: 0.5 }],
+      shortAnswerKey: '0.875',
+      rubric: [{ step: 'Bước 1', description: '$P = 1 - \\left(\\dfrac{1}{2}\\right)^3 = 1 - 0.125 = 0.875$.', points: 0.5 }],
     },
     {
       id: 'short_5',
@@ -2145,11 +2447,10 @@ function buildGrade12ProbabilityExam(
     {
       id: 'short_6',
       type: 'short_answer',
-      question:
-        'Cho bảng tần số ghép nhóm điểm kiểm tra Toán của $40$ học sinh:\n\n| Nhóm | Tần số |\n| :--- | :---: |\n| $[4; 5.5)$ | $4$ |\n| $[5.5; 7.0)$ | $12$ |\n| $[7.0; 8.5)$ | $18$ |\n| $[8.5; 10.0]$ | $6$ |\n\nTính khoảng biến thiên $R$ của mẫu số liệu ghép nhóm trên.',
+      question: 'Cho $P(A) = 0.6$, $P(B|A) = 0.5$ và $P(B|\\overline{A}) = 0.25$. Áp dụng công thức Bayes, tính xác suất $P(A|B)$.',
       maxPoints: 0.5,
-      shortAnswerKey: '6',
-      rubric: [{ step: 'Bước 1', description: '$R = 10.0 - 4 = 6$.', points: 0.5 }],
+      shortAnswerKey: '0.75',
+      rubric: [{ step: 'Bước 1', description: '$P(B) = 0.6\\times 0.5 + 0.4\\times 0.25 = 0.4 \\implies P(A|B) = \\dfrac{0.3}{0.4} = 0.75$.', points: 0.5 }],
     },
   ];
 
@@ -2208,7 +2509,8 @@ function buildGrade12MultiModuleExam(
   if (allowedModules.includes('functions')) pools.push(buildGrade12FunctionsExam(part3Type, textbook, suffix, fileName, topic));
   if (allowedModules.includes('integrals')) pools.push(buildGrade12IntegralsExam(part3Type, textbook, suffix, fileName, topic));
   if (allowedModules.includes('geometry_oxyz')) pools.push(buildGrade12OxyzExam(part3Type, textbook, suffix, fileName, topic));
-  if (allowedModules.includes('probability_stats')) pools.push(buildGrade12ProbabilityExam(part3Type, textbook, suffix, fileName, topic));
+  if (allowedModules.includes('statistics')) pools.push(buildGrade12StatisticsExam(part3Type, textbook, suffix, fileName, topic));
+  if (allowedModules.includes('probability')) pools.push(buildGrade12ProbabilityExam(part3Type, textbook, suffix, fileName, topic));
 
   if (pools.length === 0) {
     return buildGrade12Exam(part3Type, textbook, suffix, fileName, topic);
@@ -2319,7 +2621,10 @@ export function enforceExamTopicScope(
   if (!hadLeak) {
     return {
       ...exam,
-      topic: scope.allowedModules.length === 1 ? scope.allowedTopicLabel : (exam.topic || scope.allowedTopicLabel),
+      topic:
+        exam.topic && !exam.topic.startsWith('Ma trận')
+          ? exam.topic
+          : scope.allowedTopicLabel,
     };
   }
 
