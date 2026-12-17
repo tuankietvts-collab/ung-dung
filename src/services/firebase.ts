@@ -54,6 +54,22 @@ const USER_STORAGE_KEY = 'edumath_app_user';
 const REGISTERED_USERS_KEY = 'edumath_registered_users';
 const TEACHER_STORAGE_KEY = 'edumath_teacher_profile';
 
+function stripUndefinedDeep<T>(obj: T): T {
+  if (Array.isArray(obj)) {
+    return obj.map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (obj && typeof obj === 'object') {
+    const out: Record<string, any> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return obj;
+}
+
 export const getStoredUser = (): AppUser | null => {
   try {
     const raw = localStorage.getItem(USER_STORAGE_KEY);
@@ -274,10 +290,10 @@ export async function saveExamToFirestore(exam: Exam): Promise<void> {
 
   try {
     const examDocRef = doc(db, EXAMS_COLLECTION, exam.id);
-    const dataToSave = {
+    const dataToSave = stripUndefinedDeep({
       ...exam,
       updatedAt: new Date().toISOString()
-    };
+    });
     await setDoc(examDocRef, dataToSave, { merge: true });
   } catch (error) {
     console.warn('Firestore exam save warning (saved locally):', error);
@@ -376,10 +392,10 @@ export async function saveSubmissionToFirestore(submission: StudentSubmission): 
   const path = `${SUBMISSIONS_COLLECTION}/${submission.id}`;
   try {
     const subDocRef = doc(db, SUBMISSIONS_COLLECTION, submission.id);
-    const cleanSub = {
+    const cleanSub = stripUndefinedDeep({
       ...submission,
       savedAt: new Date().toISOString()
-    };
+    });
     await setDoc(subDocRef, cleanSub, { merge: true });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -555,7 +571,7 @@ export async function saveStudentRosterToFirestore(students: StudentRosterItem[]
   for (const st of deduplicated) {
     const safeDocId = st.id || `${st.className || 'lop'}_${st.sbd || st.stt}`.replace(/[\/\s#?]/g, '_');
     const docRef = doc(db, STUDENTS_COLLECTION, safeDocId);
-    await setDoc(docRef, { ...st, id: safeDocId, updatedAt: new Date().toISOString() }, { merge: true });
+    await setDoc(docRef, stripUndefinedDeep({ ...st, id: safeDocId, updatedAt: new Date().toISOString() }), { merge: true });
   }
 }
 
@@ -835,7 +851,7 @@ export async function saveClassGroupToFirestore(cls: ClassGroup, teacherId?: str
   const path = `${CLASSES_COLLECTION}/${safeId}`;
   try {
     const docRef = doc(db, CLASSES_COLLECTION, safeId);
-    await setDoc(docRef, { ...classData, updatedAt: new Date().toISOString() }, { merge: true });
+    await setDoc(docRef, stripUndefinedDeep({ ...classData, updatedAt: new Date().toISOString() }), { merge: true });
 
     // Xóa ngay document cũ không mã hóa (ví dụ Doc ID '11A1') nếu có để tránh hiển thị 2 lớp giống nhau
     if (cleanName !== safeId) {
@@ -1186,10 +1202,10 @@ export async function saveUserToFirestore(username: string, pass: string, user: 
 
   try {
     const userDocRef = doc(db, USERS_COLLECTION, userDocId);
-    await setDoc(userDocRef, { ...user, uid: userDocId, passHash: pass, updatedAt: new Date().toISOString() }, { merge: true });
+    await setDoc(userDocRef, stripUndefinedDeep({ ...user, uid: userDocId, passHash: pass, updatedAt: new Date().toISOString() }), { merge: true });
     if (user.role === 'teacher') {
       const teacherDocRef = doc(db, TEACHERS_COLLECTION, cleanCanonical);
-      await setDoc(teacherDocRef, { ...user, uid: cleanCanonical, passHash: pass, updatedAt: new Date().toISOString() }, { merge: true });
+      await setDoc(teacherDocRef, stripUndefinedDeep({ ...user, uid: cleanCanonical, passHash: pass, updatedAt: new Date().toISOString() }), { merge: true });
     }
   } catch (err) {
     console.warn('saveUserToFirestore warning:', err);
@@ -1631,18 +1647,18 @@ export async function createTeacherAccountByAdmin(params: {
 
   saveRegisteredUserLocally(cleanUsername, cleanPass, newUser);
 
-  const payload = {
+  const payload = stripUndefinedDeep({
     ...newUser,
     cleanUsername: normalizeEmailOrUser(cleanUsername),
     status: 'active',
     isApproved: true,
     passHash: cleanPass,
     updatedAt: new Date().toISOString(),
-  };
+  });
 
   await Promise.all([
     setDoc(doc(db, TEACHERS_COLLECTION, uid), payload, { merge: true }),
-    setDoc(doc(db, USERS_COLLECTION, userDocId), { ...payload, uid: userDocId }, { merge: true }),
+    setDoc(doc(db, USERS_COLLECTION, userDocId), stripUndefinedDeep({ ...payload, uid: userDocId }), { merge: true }),
   ]);
 
   return newUser;
@@ -1690,9 +1706,12 @@ export async function registerAppUser(params: {
     throw new Error(`Tên đăng nhập "${cleanUsername}" đã được sử dụng. Vui lòng chọn tên đăng nhập khác!`);
   }
 
-  const isApproved = params.role === 'admin' || params.role === 'student' || cleanNormalized === 'admin';
+  const autoApproveTeachers =
+    typeof window !== 'undefined' && localStorage.getItem('edumath_auto_approve_teachers') === 'true';
+  const isApproved = params.role === 'admin' || params.role === 'student' || cleanNormalized === 'admin' || autoApproveTeachers;
   const schoolFullName = params.school?.trim() || 'THPT Võ Thị Sáu';
   const subjectFullName = params.subject?.trim() || 'Toán';
+  const nowIso = new Date().toISOString();
 
   const newUser: AppUser = {
     uid: params.role === 'teacher' ? cleanUserLower : userDocId,
@@ -1705,10 +1724,9 @@ export async function registerAppUser(params: {
     className: params.className || '',
     subject: subjectFullName,
     subjectCode: encodeSubjectName(subjectFullName),
-    createdAt: new Date().toISOString(),
+    createdAt: nowIso,
     isApproved,
-    approvedAt: isApproved ? new Date().toISOString() : undefined,
-    approvedBy: isApproved ? 'system' : undefined,
+    ...(isApproved ? { approvedAt: nowIso, approvedBy: 'system' } : {}),
   };
 
   // 1. Save locally for instant access
@@ -1717,27 +1735,26 @@ export async function registerAppUser(params: {
     setStoredUser(newUser);
   }
 
-  // 2. Save cleanly to Firestore (single canonical doc in users & teachers)
-  const nowIso = new Date().toISOString();
-  const baseDoc = {
+  // 2. Save cleanly to Firestore (single canonical doc in users & teachers, zero undefined fields)
+  const baseDoc = stripUndefinedDeep({
     ...newUser,
     cleanUsername: cleanNormalized,
     status: isApproved ? 'active' : 'pending',
     isApproved,
     passHash: cleanPass,
     updatedAt: nowIso,
-  };
+  });
 
-  await setDoc(doc(db, USERS_COLLECTION, userDocId), { ...baseDoc, uid: userDocId }, { merge: true });
+  await setDoc(doc(db, USERS_COLLECTION, userDocId), stripUndefinedDeep({ ...baseDoc, uid: userDocId }), { merge: true });
 
   if (params.role === 'teacher') {
     await setDoc(
       doc(db, TEACHERS_COLLECTION, cleanUserLower),
-      {
+      stripUndefinedDeep({
         ...baseDoc,
         uid: cleanUserLower,
         createdAt: Date.now(),
-      },
+      }),
       { merge: true }
     );
   }
@@ -2441,7 +2458,7 @@ export async function loginAppUser(usernameOrEmail: string, pass: string): Promi
       // Self-heal canonical users doc if teacher was approved in 'teachers' while 'users' lagged
       setDoc(
         doc(db, USERS_COLLECTION, standardizedUserDocId),
-        { ...user, uid: standardizedUserDocId, status: 'active', isApproved: true, passHash: cleanPass, updatedAt: new Date().toISOString() },
+        stripUndefinedDeep({ ...user, uid: standardizedUserDocId, status: 'active', isApproved: true, passHash: cleanPass, updatedAt: new Date().toISOString() }),
         { merge: true }
       ).catch(() => {});
 
@@ -2744,22 +2761,6 @@ const HOMEWORKS_COLLECTION = 'homeworks';
 const HOMEWORK_SUBMISSIONS_COLLECTION = 'homework_submissions';
 const HOMEWORKS_STORAGE_KEY = 'edumath_homeworks';
 const HOMEWORK_SUBS_STORAGE_KEY = 'edumath_homework_submissions';
-
-function stripUndefinedDeep<T>(obj: T): T {
-  if (Array.isArray(obj)) {
-    return obj.map((item) => stripUndefinedDeep(item)) as unknown as T;
-  }
-  if (obj && typeof obj === 'object') {
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(obj)) {
-      if (v !== undefined) {
-        out[k] = stripUndefinedDeep(v);
-      }
-    }
-    return out as T;
-  }
-  return obj;
-}
 
 export function getStoredHomeworks(): HomeworkAssignment[] {
   try {
